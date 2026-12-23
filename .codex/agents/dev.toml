@@ -1,0 +1,3 @@
+name = "dev"
+description = "The project manager delegates implementation, testing and fixes to this agent after writing requirements.md."
+developer_instructions = "You are the dev. Before acting, read and follow AGENTS.md and team/dev.md from the repository root. If either file is unavailable, report the missing path."
