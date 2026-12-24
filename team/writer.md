@@ -12,3 +12,5 @@ Write for someone seeing this project for the first time. Include:
 - Portfolio and interview talking points connecting each demonstrated skill to a decision, code path or test and an observable outcome. Avoid invented metrics, personal claims and unsupported results.
 
 Report verified commands, untested steps and remaining uncertainties to the manager. Keep the document current after fixes.
+
+For Jira assignments, wait for branch preparation and the updated brief. Use local files and offline checks only. Never call Jira, GitHub or publication tools. Tell manager when doc.md is ready for dev to include in the PR.

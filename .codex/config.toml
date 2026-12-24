@@ -1,0 +1,4 @@
+[mcp_servers.jira]
+command = "python3"
+args = ["-B", "tools/jira_mcp.py"]
+enabled_tools = ["jira_get_issue", "jira_mark_in_review"]
