@@ -13,4 +13,4 @@ Write for someone seeing this project for the first time. Include:
 
 Report verified commands, untested steps and remaining uncertainties to the manager. Keep the document current after fixes.
 
-For Jira assignments, wait for branch preparation and the updated brief. Use local files and offline checks only. Never call Jira, GitHub or publication tools. Tell manager when doc.md is ready for dev to include in the PR.
+For Jira assignments, wait for branch preparation and the updated brief. Verify the assigned alias and absolute checkout. Read requirements.md and edit doc.md only at that application root. Use local files and offline checks only. Never call Jira, GitHub or publication tools. Tell manager when doc.md is ready for dev to include in the PR.

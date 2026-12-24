@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from policy import initialize, issue_key, repository, require, review_url, setting
+from policy import CONTROL, initialize, issue_key, require, review_url, setting, target
 
 
 HOOKS = ("pre-commit", "commit-msg", "pre-push")
@@ -66,32 +66,34 @@ def hook(action, args):
 
 
 def hooks(install=False):
+    expected = str(CONTROL / ".githooks")
     configured = git("config", "--get", "core.hooksPath", allowed=(0, 1))
     for name in HOOKS:
-        require(os.access(Path(".githooks") / name, os.X_OK), f"Missing executable {name}.")
+        require(os.access(Path(expected) / name, os.X_OK), f"Missing executable {name}.")
     if install and not configured:
         folder = Path(git("rev-parse", "--git-path", "hooks"))
         require(not any(not p.name.endswith(".sample") and os.access(p, os.X_OK)
                         for p in folder.glob("*")), "Review existing Git hooks before installing.")
-        git("config", "--local", "core.hooksPath", ".githooks")
+        git("config", "--local", "core.hooksPath", expected)
         configured = git("config", "--get", "core.hooksPath")
-    require(configured == ".githooks", "Install .githooks first. Preserve any existing hooks.")
+    require(configured == expected, "Install .githooks first. Preserve any existing hooks.")
 
 
-def check_repo():
-    repo = repository()
+def check_repo(repo):
+    root = Path(git("rev-parse", "--show-toplevel")).resolve()
+    require(root == Path.cwd() and (root / ".git").is_dir(),
+            "Expected the root of a standalone Git clone.")
+    require(Path(git("rev-parse", "--absolute-git-dir")) == root / ".git"
+            and not (root / ".git").is_symlink(), "Expected local Git metadata.")
     valid = {prefix + repo + suffix for suffix in ("", ".git")
              for prefix in ("https://github.com/", "git@github.com:", "ssh://git@github.com/")}
     for flags in [(), ("--push",)]:
         require(git("remote", "get-url", "--all", *flags, "origin") in valid,
-                "Use a GitHub origin matching GITHUB_REPOSITORY.")
-    require(not git("status", "--porcelain"), "Expected a clean working tree.")
-    return repo
+                "Use a GitHub origin matching repositories.json.")
 
 
 def start(branch):
     valid_branch(branch)
-    check_repo()
     require(current() == "main", "Start on main.")
     git("fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main")
     git("merge-base", "--is-ancestor", "main", "origin/main")
@@ -100,10 +102,9 @@ def start(branch):
     git("switch", "--no-track", "-c", branch, "origin/main")
 
 
-def publish(branch, key):
+def publish(branch, key, repo):
     valid_branch(branch)
     issue_key(key)
-    repo = check_repo()
     require(current() == branch, "Wrong feature branch.")
     sha = git("rev-parse", "HEAD")
     title = git("log", "-1", "--format=%s")
@@ -119,12 +120,12 @@ def publish(branch, key):
             return None
         require(len(matches) == 1 and matches[0]["headRefOid"] == sha, "PR head not verified.")
         require(matches[0]["isDraft"] is False, "Draft PR is not ready for review.")
-        return review_url(matches[0]["url"])
+        return review_url(matches[0]["url"], repo)
 
     url = existing()
     if not url:
         created = review_url(run("gh", "pr", "create", *target, "--title", f"{key} {title}",
-                                 "--body", f"Implements {key}."))
+                                 "--body", f"Implements {key}."), repo)
         url = existing()
         require(url == created, "Could not verify created PR. Inspect before retry.")
     print(url)
@@ -133,9 +134,14 @@ def publish(branch, key):
 def main():
     parser = argparse.ArgumentParser()
     actions = parser.add_subparsers(dest="action", required=True)
-    actions.add_parser("install")
-    actions.add_parser("start").add_argument("branch")
+    actions.add_parser("init")
+    actions.add_parser("install").add_argument("alias")
+    prep = actions.add_parser("start")
+    prep.add_argument("alias")
+    prep.add_argument("branch")
     pub = actions.add_parser("publish")
+    pub.add_argument("alias")
+    pub.add_argument("--checkout", type=Path, required=True)
     pub.add_argument("branch")
     pub.add_argument("key")
     for name in HOOKS:
@@ -144,14 +150,30 @@ def main():
     if opts.action in HOOKS:
         hook(opts.action, opts.args)
         return
-    require(not git("rev-parse", "--show-prefix"), "Run at the repository root.")
-    if opts.action == "install":
+    require(Path.cwd() == CONTROL, "Run at the control repository root.")
+    # Never inherit a Git invocation's alternate checkout, index or configuration.
+    for name in list(os.environ):
+        if name.startswith("GIT_") and name != "GIT_ALLOW_PROTOCOL":
+            del os.environ[name]
+    if opts.action == "init":
+        require(not git("ls-files", "--", ".env"), "Untrack .env before adding credentials.")
+        git("check-ignore", ".env")
         initialize()
+        return
+    checkout, repo = target(opts.alias)
+    if opts.action == "publish":
+        require(checkout == opts.checkout, "Checkout changed since preparation.")
+    os.chdir(checkout)
+    check_repo(repo)
     hooks(opts.action == "install")
-    if opts.action == "start":
-        start(opts.branch)
-    elif opts.action == "publish":
-        publish(opts.branch, opts.key)
+    if opts.action != "install":
+        require(not git("status", "--porcelain"), "Expected a clean working tree.")
+    if opts.action == "publish":
+        publish(opts.branch, opts.key, repo)
+    else:
+        if opts.action == "start":
+            start(opts.branch)
+        print(checkout)
 
 
 if __name__ == "__main__":
