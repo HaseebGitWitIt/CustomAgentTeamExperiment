@@ -1,2 +1,2 @@
 #!/bin/sh
-exec python3 -B tools/feature.py commit-msg "$@"
+exec python3 -B "$(dirname "$0")/../tools/feature.py" commit-msg "$@"
