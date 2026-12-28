@@ -119,7 +119,9 @@ class JiraTests(unittest.TestCase):
         self.open.side_effect = [response({"key": KEY, "fields": fields}),
                                  response({"key": KEY, "fields": fields}),
                                  response({"startAt": 0, "total": 0, "comments": []}), response({})]
-        self.assertEqual(self.call_tool("jira_get_issue", key=KEY), fields)
+        read = self.call_tool("jira_get_issue", key=KEY)
+        self.assertEqual(read["status"], fields["status"])
+        self.assertIsNone(read["deliveryRepository"])
         url = "https://github.com/example/repo/pull/1"
         with patch.object(jira, "target", return_value=(None, "example/repo")):
             result = self.call_tool("jira_mark_in_review", key=KEY, alias="web", pr_url=url)

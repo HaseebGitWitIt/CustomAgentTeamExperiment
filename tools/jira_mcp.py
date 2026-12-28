@@ -9,7 +9,7 @@ import tempfile
 import urllib.error
 import urllib.request
 
-from policy import issue_key, require, review_url, setting, target
+from policy import description_repository, issue_key, require, review_url, setting, target
 
 MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 
@@ -55,7 +55,13 @@ def issue_fields(key, fields):
 
 
 def issue(key):
-    return issue_fields(key, "summary,description,status,issuetype")
+    fields = issue_fields(key, "summary,description,status,issuetype")
+    try:
+        fields["deliveryRepository"] = description_repository(fields.get("description"))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        fields["deliveryRepository"] = None
+        fields["deliveryRepositoryError"] = "Expected one standalone Repository: weather-app line."
+    return fields
 
 
 def validate_id(value):

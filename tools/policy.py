@@ -14,7 +14,7 @@ def initialize():
     try:
         with os.fdopen(os.open(ENV, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
             for key in KEYS:
-                default = str(CONTROL.parent) if key == "WORKSPACE_ROOT" else ""
+                default = str(CONTROL.parent / (CONTROL.name + "Implementations")) if key == "WORKSPACE_ROOT" else ""
                 file.write(f"{key}={default}\n")
     except FileExistsError:
         pass
@@ -55,30 +55,107 @@ def unique_keys(pairs):
     return data
 
 
-def target(alias):
-    require(isinstance(alias, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", alias),
-            "Invalid repository alias.")
+PLACEHOLDER = "example/web-app"
+
+
+def repository_name(name):
+    require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}", name)
+            and ".." not in name and not name.lower().endswith((".", ".git")),
+            "Expected a bare GitHub repository name like weather-app.")
+    return name
+
+
+def description_repository(description):
+    """Read only standalone lines of plain text or top-level ADF paragraphs."""
+    lines = []
+    if isinstance(description, str):
+        fence = None
+        for line in description.splitlines():
+            marker = re.match(r"^\s*(`{3,}|~{3,})", line)
+            if fence:
+                if marker and marker[1].startswith(fence) and not line[marker.end():].strip():
+                    fence = None
+            elif marker:
+                fence = marker[1]
+            else:
+                lines.append(line)
+    elif isinstance(description, dict) and description.get("type") == "doc":
+        for block in description.get("content", []):
+            if block.get("type") != "paragraph":
+                continue
+            parts = []
+            for node in block.get("content", []):
+                if node.get("type") == "text":
+                    parts.append(node["text"])
+                elif node.get("type") == "hardBreak":
+                    parts.append("\n")
+                else:
+                    # Never splice text around a mention, card or other non-text node.
+                    parts.append("\ufffc")
+            lines.extend("".join(parts).splitlines())
+    candidates = [line.strip(" \t") for line in lines if re.match(r"^\s*Repository\s*[:=]", line, re.I)]
+    require(len(candidates) == 1, "Expected exactly one Repository: weather-app line.")
+    match = re.fullmatch(r"Repository:[ \t]+(\S+)", candidates[0])
+    require(match, "Use a standalone Repository: weather-app line.")
+    return repository_name(match[1])
+
+
+def registry():
+    path = CONTROL / "repositories.json"
+    require(path.is_file() and not path.is_symlink(), "Expected a regular repositories.json.")
     try:
-        data = json.loads((CONTROL / "repositories.json").read_text(), object_pairs_hook=unique_keys)
+        data = json.loads(path.read_text(), object_pairs_hook=unique_keys)
     except (OSError, json.JSONDecodeError, UnicodeError):
         raise ValueError("Check repositories.json.") from None
-    require(isinstance(data, dict) and alias in data, "Unknown repository alias.")
-    entry = data[alias]
-    require(isinstance(entry, dict) and set(entry) == {"path", "github"},
-            "Expected path and github for the selected repository.")
-    repo, path = entry["github"], entry["path"]
-    require(isinstance(repo, str) and re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*", repo),
-            "Set github to owner/repo.")
-    require(isinstance(path, str) and path and not Path(path).is_absolute()
-            and ".." not in Path(path).parts, "Expected a relative checkout path.")
+    require(isinstance(data, dict), "Expected a repository registry.")
+    for alias, entry in data.items():
+        repository_name(alias)
+        require(isinstance(entry, dict) and set(entry) == {"path", "github"},
+                "Expected path and github for each repository.")
+        repo = entry["github"]
+        require(isinstance(repo, str) and re.fullmatch(r"[A-Za-z0-9-]+/[^/]+", repo),
+                "Set github to owner/repo.")
+        repository_name(repo.split("/")[1])
+        relative = entry["path"]
+        require(isinstance(relative, str) and relative and relative.isprintable()
+                and "\\" not in relative and all(part not in ("", ".", "..", ".git")
+                                                for part in relative.split("/")),
+                "Expected a relative checkout path.")
+    return data
+
+
+def checkout_path(data, alias, relative):
     root = Path(setting("WORKSPACE_ROOT"))
-    require(root.is_absolute() and root.is_dir(), "Set WORKSPACE_ROOT to an absolute directory.")
-    root = root.resolve()
-    checkout = root / path
-    require(checkout.is_dir() and checkout.resolve() == checkout and root in checkout.parents
-            and checkout != CONTROL and CONTROL not in checkout.parents and checkout not in CONTROL.parents,
-            "Use a separate checkout below WORKSPACE_ROOT without symlinks.")
-    return checkout, repo
+    require(root.is_absolute() and root.is_dir() and root.resolve() == root,
+            "Set WORKSPACE_ROOT to an absolute directory without symlinks.")
+    checkout = root / relative
+    require(root in checkout.parents and ".." not in checkout.parts and checkout != CONTROL
+            and CONTROL not in checkout.parents and checkout not in CONTROL.parents,
+            "Use a separate checkout below WORKSPACE_ROOT.")
+    for item in (checkout, *checkout.parents):
+        if item == root:
+            break
+        require(not item.is_symlink(), "Checkout path must not contain symlinks.")
+    require(checkout.resolve() == checkout, "Unexpected checkout path.")
+    proposed = Path(relative.casefold())
+    for other, entry in data.items():
+        if other == alias:
+            continue
+        path = Path(entry["path"].casefold())
+        require(other.casefold() != alias.casefold() and path != proposed
+                and proposed not in path.parents and path not in proposed.parents,
+                "Conflicting alias or checkout path in repositories.json.")
+    return checkout
+
+
+def target(alias):
+    data = registry()
+    require(isinstance(alias, str) and alias in data, "Unknown repository alias.")
+    entry = data[alias]
+    require(entry["github"].lower() != PLACEHOLDER, "Replace the placeholder through approved preparation.")
+    checkout = checkout_path(data, alias, entry["path"])
+    require(checkout.is_dir(), "Expected a prepared checkout.")
+    return checkout, entry["github"]
 
 
 def review_url(value, repo):
