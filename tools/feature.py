@@ -5,45 +5,16 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 
-from policy import CONTROL, initialize, issue_key, require, review_url, setting, target
-
-
-HOOKS = ("pre-commit", "commit-msg", "pre-push")
-
-
-def run(*args, allowed=(0,)):
-    env = None
-    if args[0] == "gh" or args[:2] in (("git", "fetch"), ("git", "ls-remote"), ("git", "push")):
-        env = dict(os.environ, GH_TOKEN=setting("GH_TOKEN"), GH_PROMPT_DISABLED="1",
-                   GIT_TERMINAL_PROMPT="0")
-        if args[0] == "git":
-            # Ignore other credential stores for these calls only.
-            env.update(GIT_CONFIG_COUNT="4", GIT_CONFIG_KEY_0="credential.helper",
-                       GIT_CONFIG_VALUE_0="", GIT_CONFIG_KEY_1="credential.https://github.com.helper",
-                       GIT_CONFIG_VALUE_1="!gh auth git-credential",
-                       GIT_CONFIG_KEY_2="url.https://github.com/.insteadOf",
-                       GIT_CONFIG_VALUE_2="git@github.com:",
-                       GIT_CONFIG_KEY_3="url.https://github.com/.insteadOf",
-                       GIT_CONFIG_VALUE_3="ssh://git@github.com/")
-    p = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    require(p.returncode in allowed, f"{args[0]} {args[1]} failed (exit {p.returncode}).")
-    return p.stdout.strip()
-
-
-def git(*args, **kwargs):
-    return run("git", *args, **kwargs)
+from git_support import HOOKS, check_repo, current, git, hooks, run
+from policy import CONTROL, initialize, issue_key, require, review_url, target
+from provision import inspect_target, prepare
 
 
 def valid_branch(name):
     require(len(name) <= 64 and re.fullmatch(r"feature/[a-z0-9]+(?:[_-][a-z0-9]+)*", name),
             "Expected feature/create_homepage style branch (64 characters max).")
-
-
-def current():
-    return git("symbolic-ref", "--quiet", "--short", "HEAD")
 
 
 def hook(action, args):
@@ -63,33 +34,6 @@ def hook(action, args):
                     "Only push the checked-out feature branch to its matching ref.")
             if old.strip("0"):
                 git("merge-base", "--is-ancestor", old, oid)
-
-
-def hooks(install=False):
-    expected = str(CONTROL / ".githooks")
-    configured = git("config", "--get", "core.hooksPath", allowed=(0, 1))
-    for name in HOOKS:
-        require(os.access(Path(expected) / name, os.X_OK), f"Missing executable {name}.")
-    if install and not configured:
-        folder = Path(git("rev-parse", "--git-path", "hooks"))
-        require(not any(not p.name.endswith(".sample") and os.access(p, os.X_OK)
-                        for p in folder.glob("*")), "Review existing Git hooks before installing.")
-        git("config", "--local", "core.hooksPath", expected)
-        configured = git("config", "--get", "core.hooksPath")
-    require(configured == expected, "Install .githooks first. Preserve any existing hooks.")
-
-
-def check_repo(repo):
-    root = Path(git("rev-parse", "--show-toplevel")).resolve()
-    require(root == Path.cwd() and (root / ".git").is_dir(),
-            "Expected the root of a standalone Git clone.")
-    require(Path(git("rev-parse", "--absolute-git-dir")) == root / ".git"
-            and not (root / ".git").is_symlink(), "Expected local Git metadata.")
-    valid = {prefix + repo + suffix for suffix in ("", ".git")
-             for prefix in ("https://github.com/", "git@github.com:", "ssh://git@github.com/")}
-    for flags in [(), ("--push",)]:
-        require(git("remote", "get-url", "--all", *flags, "origin") in valid,
-                "Use a GitHub origin matching repositories.json.")
 
 
 def start(branch):
@@ -135,6 +79,13 @@ def main():
     parser = argparse.ArgumentParser()
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("init")
+    for action in ("inspect", "prepare"):
+        cmd = actions.add_parser(action)
+        cmd.add_argument("name")
+        cmd.add_argument("--alias")
+        if action == "prepare":
+            cmd.add_argument("--plan", required=True)
+            cmd.add_argument("--approved", action="store_true")
     actions.add_parser("install").add_argument("alias")
     prep = actions.add_parser("start")
     prep.add_argument("alias")
@@ -159,6 +110,12 @@ def main():
         require(not git("ls-files", "--", ".env"), "Untrack .env before adding credentials.")
         git("check-ignore", ".env")
         initialize()
+        return
+    if opts.action == "inspect":
+        print(json.dumps(inspect_target(opts.name, opts.alias), indent=2))
+        return
+    if opts.action == "prepare":
+        print(prepare(opts.name, opts.alias, opts.plan, opts.approved))
         return
     checkout, repo = target(opts.alias)
     if opts.action == "publish":
