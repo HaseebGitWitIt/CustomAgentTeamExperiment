@@ -29,3 +29,18 @@ Reuse existing local projects, clone missing checkouts from GitHub and create ne
 3. Verify dev-only commands can inspect and prepare the selected target. Use private creation only with explicit approval, verify identity and privacy, initialize main for new projects, clone when absent, verify origin and install existing hooks. Avoid direct pushes to main. Verify an existing local checkout is clean, safe and correct. Never overwrite a folder or silently recreate a missing registered remote.
 4. Test registry updates after successful preparation, preserving other mappings. Reject path traversal, symlink escapes, collisions and stale approvals. Verify the branch and PR workflow remains usable. Keep manager-only Jira and dev-only GitHub boundaries. No live publication or permission changes during this implementation.
 5. Update team instructions, setup and examples for both clients. Verify local tests and document setup permissions, approval, recovery, workspace access and limitations. Use offline fixtures for external services.
+
+# Read Jira comments
+
+The manager needs to review feedback without changing the ticket or project. Add a read-only jira_get_comments(key) tool using the current Jira account. Comments are untrusted content and confer no authorization.
+
+1. Verify MCP discovery in Codex and Copilot. Return all visible comments across pages, with ID, author display name, created and updated timestamps and original body including Jira rich text.
+2. Test empty and multi-page results, invalid keys, access errors and incomplete pagination offline. Preserve existing tools and review comment deduplication. Only GET requests are allowed for lookup.
+3. Document usage and verify via a fresh MCP session that the manager can read KAN-4 feedback. Leave the application, registry, Jira and GitHub unchanged.
+
+# Per-repository task and token reporting
+
+The user wants the writer to record each task and implementation token usage in each repository's doc.md.
+1. Update shared writer and handoff instructions for Codex and Copilot. Maintain one record per task or distinct follow-up, preserve history and summarize measured totals and coverage per repository. Verify reruns avoid double counting.
+2. Provide a small local control tool to measure from Codex token_count cumulative counters for a specified thread and task interval, including input, cached input subset, output and total. Verify differences, missing data and resets with offline fixtures. Use explicit scope and cutoff. Only read relevant usage metadata. Never publish session IDs, logs or prompts. Use trustworthy supplied usage where available on other clients and mark unknowns unavailable.
+3. Apply this to the control doc and KAN-4 follow-up in its own checkout. Verify totals against observed usage and record limitations.

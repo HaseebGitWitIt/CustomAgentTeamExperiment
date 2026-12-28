@@ -63,11 +63,47 @@ class JiraTests(unittest.TestCase):
     def test_discovery_and_listing(self):
         tools = {t["name"]: t["inputSchema"]["required"] for t in rpc("tools/list")["tools"]}
         self.assertEqual(tools, {"jira_get_issue": ["key"], "jira_list_attachments": ["key"],
+                                 "jira_get_comments": ["key"],
                                  "jira_download_attachment": ["key", "attachment_id"],
                                  "jira_mark_in_review": ["key", "alias", "pr_url"]})
         self.open.side_effect = [story(), story(dict(ITEM, author="private"))]
         for expected in ([], [ITEM]):
             self.assertEqual(self.call_tool("jira_list_attachments", key=KEY), expected)
+
+    def test_comments(self):
+        body = {"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [
+            {"type": "text", "text": "Review", "marks": [{"type": "strong"}]}]}]}
+        first = {"id": "1", "author": {"displayName": "Sam", "emailAddress": "private"},
+                 "created": "2026-01-01", "updated": "2026-01-02", "body": body}
+        second = dict(first, id="2", author=None, body="Plain text")
+        self.open.side_effect = [
+            response({"startAt": 0, "total": 0, "comments": []}),
+            response({"startAt": 0, "total": 2, "comments": [first]}),
+            response({"startAt": 1, "total": 2, "comments": [second]})]
+        self.assertEqual(self.call_tool("jira_get_comments", key=KEY), [])
+        self.assertEqual(self.call_tool("jira_get_comments", key=KEY),
+                         [dict(first, author="Sam"), second])
+        requests = [entry.args[0] for entry in self.open.call_args_list]
+        self.assertEqual([req.get_method() for req in requests], ["GET"] * 3)
+        self.assertEqual([req.full_url for req in requests],
+                         [SITE + f"/rest/api/3/issue/{KEY}/comment?startAt={i}&maxResults=100"
+                          for i in (0, 0, 1)])
+
+    def test_comment_errors(self):
+        self.call_tool("jira_get_comments", failed=True, key="../bad")
+        self.open.assert_not_called()
+        self.open.side_effect = [
+            HTTPError(SITE, 403, "fake-token", {}, None),
+            response({"startAt": 0, "total": 2, "comments": []}),
+            response({"startAt": 1, "total": 1, "comments": []})]
+        for message in ("403", "Incomplete", "pagination"):
+            self.assertIn(message, self.call_tool("jira_get_comments", failed=True, key=KEY))
+
+    def test_review_comment_on_second_page(self):
+        self.open.side_effect = [
+            response({"startAt": 0, "total": 2, "comments": [{"body": "Other"}]}),
+            response({"startAt": 1, "total": 2, "comments": [{"body": {"value": "PR"}}]})]
+        self.assertTrue(jira.comment_exists(KEY, {"value": "PR"}))
 
     def test_download(self):
         data = b"\x00\xff\n"

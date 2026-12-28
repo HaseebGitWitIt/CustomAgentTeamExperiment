@@ -4,7 +4,7 @@
       "type": "local",
       "command": "python3",
       "args": ["-B", "tools/jira_mcp.py"],
-      "tools": ["jira_get_issue", "jira_list_attachments", "jira_download_attachment", "jira_mark_in_review"]
+      "tools": ["jira_get_issue", "jira_get_comments", "jira_list_attachments", "jira_download_attachment", "jira_mark_in_review"]
     }
   }
 }
