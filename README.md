@@ -37,7 +37,7 @@ Start in the control repository with MCP and subagents enabled. Use `codex` or `
 - **Copilot CLI** — `copilot --disable-builtin-mcps --agent manager --add-dir=../CustomAgentTeamExperimentImplementations/weather-app`
 - **VS Code Copilot** — Use **File → Add Folder to Workspace** for that checkout.
 
-Confirm the manager sees `jira_get_issue`, `jira_list_attachments`, `jira_download_attachment` and `jira_mark_in_review`. See [attachment usage](doc.md) for download limits and local cleanup. The team keeps its tools and secrets here and writes the story's `requirements.md` and `doc.md` in the application.
+Confirm the manager sees `jira_get_issue`, `jira_get_comments`, `jira_list_attachments`, `jira_download_attachment` and `jira_mark_in_review`. See [Jira usage](doc.md) for reading feedback, download limits and local cleanup. The team keeps its tools and secrets here and writes the story's `requirements.md` and `doc.md` in the application.
 
 Shared hooks use the control repository’s location and affect everyone using the checkout. Resolve hook conflicts before retrying. Use branches like `feature/create_homepage` and one-line commit descriptions up to 72 characters. Feature PRs require human review and merge.
 
