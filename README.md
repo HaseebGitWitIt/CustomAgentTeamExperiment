@@ -37,6 +37,6 @@ Have dev run `python3 tools/feature.py install web` here once per application cl
 
 ## Run a story
 
-Confirm the manager sees `jira_get_issue` and `jira_mark_in_review`. The team keeps its tools and secrets here and writes the story's `requirements.md` and `doc.md` in the application. With the application on clean `main`, specify the alias yourself in the prompt.
+Confirm the manager sees `jira_get_issue`, `jira_list_attachments`, `jira_download_attachment` and `jira_mark_in_review`. See [attachment usage](doc.md) for download limits and local cleanup. The team keeps its tools and secrets here and writes the story's `requirements.md` and `doc.md` in the application. With the application on clean `main`, specify the alias yourself in the prompt.
 
 > Implement APP-123 in web and open a PR.
