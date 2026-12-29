@@ -9,7 +9,7 @@ import sys
 
 from git_support import HOOKS, check_repo, current, git, hooks, run
 from policy import CONTROL, initialize, issue_key, require, review_url, target
-from provision import inspect_target, prepare
+from provision import github, inspect_target, prepare
 
 
 def valid_branch(name):
@@ -32,6 +32,9 @@ def hook(action, args):
             local, oid, remote, old = line.split()
             require(local == remote == ref and oid == git("rev-parse", "HEAD"),
                     "Only push the checked-out feature branch to its matching ref.")
+            if "TEAM_REVIEW_BASE" in os.environ:
+                require(old == os.environ["TEAM_REVIEW_BASE"] and oid == os.environ["TEAM_REVIEW_HEAD"],
+                        "Review target moved during push. Inspect again.")
             if old.strip("0"):
                 git("merge-base", "--is-ancestor", old, oid)
 
@@ -75,6 +78,50 @@ def publish(branch, key, repo):
     print(url)
 
 
+def review_head(repo, url, branch, key):
+    number = review_url(url, repo).rsplit("/", 1)[1]
+    row = github(f"repos/{repo}/pulls/{number}")
+    head, base = row["head"], row["base"]
+    require(row["html_url"] == url and row["state"] == "open" and row["draft"] is False
+            and head["repo"] and head["repo"]["full_name"] == base["repo"]["full_name"] == repo
+            and head["ref"] == branch and base["ref"] == "main",
+            "Expected the same open, ready PR from the assigned branch to main.")
+    require(re.search(rf"(?<![\w-]){key}(?![\w-])", row["title"] + "\n" + (row["body"] or "")),
+            "Jira key missing from the PR title and body.")
+    require(re.fullmatch("[0-9a-f]{40}", head["sha"]), "Invalid PR head.")
+    return head["sha"]
+
+
+def review(opts, repo):
+    valid_branch(opts.branch)
+    issue_key(opts.key)
+    require(current() == opts.branch, "Wrong feature branch.")
+    local = git("rev-parse", "HEAD")
+    remote = review_head(repo, opts.pr, opts.branch, opts.key)
+    if opts.action == "inspect-review":
+        git("merge-base", "--is-ancestor", remote, local)
+        ahead = git("rev-list", "--reverse", f"{remote}..{local}").splitlines()
+        print(json.dumps(dict(repo=repo, checkout=str(opts.checkout), branch=opts.branch,
+                              key=opts.key, pr=opts.pr, base=remote, head=local, ahead=ahead), indent=2))
+        return
+
+    require(re.fullmatch("[0-9a-f]{40}", opts.base) and opts.head == local,
+            "Expected the original PR head and reviewed local commit.")
+    git("merge-base", "--is-ancestor", opts.base, local)
+    if remote != local:
+        require(remote == opts.base, "PR head moved. Inspect again.")
+        ref = "refs/heads/" + opts.branch
+        # The pre-push hook checks the server's advertised old and new IDs too.
+        os.environ.update(TEAM_REVIEW_BASE=opts.base, TEAM_REVIEW_HEAD=local)
+        try:
+            git("push", "--no-follow-tags", "origin", f"{ref}:{ref}")
+        finally:
+            del os.environ["TEAM_REVIEW_BASE"], os.environ["TEAM_REVIEW_HEAD"]
+        require(review_head(repo, opts.pr, opts.branch, opts.key) == local,
+                "PR update unconfirmed. Inspect before retry.")
+    print(opts.pr)
+
+
 def main():
     parser = argparse.ArgumentParser()
     actions = parser.add_subparsers(dest="action", required=True)
@@ -90,11 +137,17 @@ def main():
     prep = actions.add_parser("start")
     prep.add_argument("alias")
     prep.add_argument("branch")
-    pub = actions.add_parser("publish")
-    pub.add_argument("alias")
-    pub.add_argument("--checkout", type=Path, required=True)
-    pub.add_argument("branch")
-    pub.add_argument("key")
+    for action in ("publish", "inspect-review", "update"):
+        pub = actions.add_parser(action)
+        pub.add_argument("alias")
+        pub.add_argument("--checkout", type=Path, required=True)
+        pub.add_argument("branch")
+        pub.add_argument("key")
+        if action != "publish":
+            pub.add_argument("--pr", required=True)
+        if action == "update":
+            pub.add_argument("--base", required=True)
+            pub.add_argument("--head", required=True)
     for name in HOOKS:
         actions.add_parser(name).add_argument("args", nargs="*")
     opts = parser.parse_args()
@@ -118,7 +171,7 @@ def main():
         print(prepare(opts.name, opts.alias, opts.plan, opts.approved))
         return
     checkout, repo = target(opts.alias)
-    if opts.action == "publish":
+    if opts.action in ("publish", "inspect-review", "update"):
         require(checkout == opts.checkout, "Checkout changed since preparation.")
     os.chdir(checkout)
     check_repo(repo)
@@ -127,6 +180,8 @@ def main():
         require(not git("status", "--porcelain"), "Expected a clean working tree.")
     if opts.action == "publish":
         publish(opts.branch, opts.key, repo)
+    elif opts.action in ("inspect-review", "update"):
+        review(opts, repo)
     else:
         if opts.action == "start":
             start(opts.branch)
