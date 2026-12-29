@@ -2,5 +2,9 @@
   "agent_created-weather_app": {
     "path": "agent_created-weather_app",
     "github": "HaseebGitWitIt/agent_created-weather_app"
+  },
+  "agent_created-calculator_app": {
+    "path": "agent_created-calculator_app",
+    "github": "HaseebGitWitIt/agent_created-calculator_app"
   }
 }
