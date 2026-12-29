@@ -11,6 +11,14 @@ Write for someone seeing this project for the first time. Include:
 - Lessons learned, including a specific challenge, what the solution teaches and where that approach would apply again.
 - Portfolio and interview talking points connecting each demonstrated skill to a decision, code path or test and an observable outcome. Avoid invented metrics, personal claims and unsupported results.
 
-Report verified commands, untested steps and remaining uncertainties to the manager. Keep the document current after fixes.
+## Task and token usage
+
+Link the repository's root usage.csv from doc.md. Dev writes the CSV from team handoffs. Verify one snapshot per task and role, including the stable task key, description, source, observed model, UTC interval and available counters. Preserve earlier history. Check that retries replace the same snapshot and that intervals for each thread are disjoint. Show total measured tokens and coverage as measured tasks out of all recorded tasks. Label partial coverage and list missing roles. Check each row's share of measured repository tokens and cached share of input. Cached input is part of input and reasoning is part of output. Use provider totals when available.
+
+Collect measured usage from manager and dev. Include your own if available. For Codex use the control workspace's `python3 -B tools/usage.py --start 2026-12-28T21:30:00Z` with the actual assignment start and access limited to your own thread. The last observation gives the cutoff. For Copilot use client-provided task usage. Mark missing metrics unavailable and exclude them from sums. Avoid estimates. Keep session IDs, logs and prompts out of documentation. Report through the handoff snapshot so publication and subsequent work fall outside the interval.
+
+Report verified commands, untested steps and remaining uncertainties to the manager. Keep the document current after fixes. Confirm the exact documentation path and final verification before dev commits. Report any later edits to the manager for a follow-up commit.
+
+For Jira feedback, check each requested behavior against the actual implementation and dev's regression evidence. Flag discrepancies to the manager and dev before sign-off. Clearly label pending work until you verify it.
 
 For Jira assignments, wait for branch preparation and the updated brief. Verify the assigned alias and absolute checkout. Read requirements.md and edit doc.md only at that application root. Use local files and offline checks only. Never call Jira, GitHub or publication tools. Tell manager when doc.md is ready for dev to include in the PR.

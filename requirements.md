@@ -44,3 +44,27 @@ The user wants the writer to record each task and implementation token usage in 
 1. Update shared writer and handoff instructions for Codex and Copilot. Maintain one record per task or distinct follow-up, preserve history and summarize measured totals and coverage per repository. Verify reruns avoid double counting.
 2. Provide a small local control tool to measure from Codex token_count cumulative counters for a specified thread and task interval, including input, cached input subset, output and total. Verify differences, missing data and resets with offline fixtures. Use explicit scope and cutoff. Only read relevant usage metadata. Never publish session IDs, logs or prompts. Use trustworthy supplied usage where available on other clients and mark unknowns unavailable.
 3. Apply this to the control doc and KAN-4 follow-up in its own checkout. Verify totals against observed usage and record limitations.
+
+## CSV token usage
+
+The user wants spreadsheet-readable task, model, token and percentage data. For this control workspace change, use a per-repository usage.csv as the detailed record and link it from doc.md. Keep existing history. Scope is local reporting from available counters.
+
+1. Extend tools/usage.py with a repeatable CSV workflow. Verify the existing JSON command still works and a CSV reader can recover task, description, repository, role, source, model, UTC interval and measured token fields. Include reasoning tokens when reliable. Keep missing values explicit and logs, prompts and session IDs private.
+2. Use a stable task and role snapshot. Verify replacement on retry, preservation of other tasks, and recalculation of each row's percentage of measured repository total and cached percentage of input. Test zero or missing denominators and unavailable or changing models with offline fixtures. Avoid double counting subsets.
+3. Update team instructions and doc.md for future handoffs and reproduce a CSV example. Check this task's rows, coverage and arithmetic against worker measurements. Mark missing data and report only through the recorded cutoff.
+
+## Automatic local commits
+
+The user wants automatic local commits only for dev's assigned application work. The agent team's control repository belongs to the user. Leave its edits unstaged for the user to review and commit personally.
+
+1. Verify both clients exclude the control root even if the task also touches an application or updates the registry. Restore the control branch to its pre-task commit with files preserved and verify its index stays empty.
+2. For an assigned application, record its baseline and commit the reviewed implementation, tests and related task files after verification. Preserve unrelated work and skip read-only, empty and opted-out tasks. Confirm exact paths, commit and remaining changes.
+3. Verify retries reuse completed commits. Publish application work only for authorized delivery. Apply this to KAN-4 on the existing weather PR.
+
+## Implement review feedback on the existing PR
+
+The user clarified that Jira feedback delegated for implementation must result in working changes committed and pushed to the existing open PR. This extends the local commit workflow for authorized delivery.
+
+1. Distinguish a request to read feedback from a request to implement it. Read the keyed issue and comments, validate the registered target, and verify the linked open PR, same repository, base, head branch and revision before editing. Support a clean feature checkout with reviewed local commits ahead. Preserve the existing branch and PR.
+2. Translate actionable feedback into acceptance checks. Require dev to implement the behavior, demonstrate it with relevant tests and verify the implementation against the documentation. A documentation-only diff cannot complete a requested behavior change unless verified code already satisfies it.
+3. Add a guarded update path to tools/feature.py. Verify the existing PR again before a normal fast-forward push and confirm the same PR now points at the reviewed commit. Never create a replacement on update. Exercise success, retries, mismatched or closed PRs and moved heads offline. Preserve new-story delivery. Document handoffs and recovery.

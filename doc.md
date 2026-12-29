@@ -81,7 +81,48 @@ In VS Code, add that folder to the workspace and select the control repository's
 2. A unique match by GitHub repository name in [repositories.json](repositories.json) keeps its owner, alias and relative path. Dev reuses a clean checkout or clones the registered remote if the checkout is missing. A missing registered remote stops preparation.
 3. For an unregistered name, review the proposed owner, name, alias, visibility, absolute path, action and registry change before approving. For example, the authenticated personal account `alex` could create `alex/weather-app` privately, clone it into `/Users/alex/code/CustomAgentTeamExperimentImplementations/weather-app` and register it as `weather-app`. Existing repositories retain their visibility. The sample `example/web-app` mapping also needs approval to replace, retaining alias `web` and path `web-app`.
 4. Dev runs `python3 -B tools/feature.py prepare weather-app --alias weather-app --plan "$plan"` with the digest returned by inspection. Dev adds `--approved` only after explicit approval of a new or replacement mapping. Preparation verifies the checkout and installs the shared hooks before registering a new mapping.
-5. The team uses a feature branch for the application's `requirements.md`, code, tests and `doc.md`. After review and successful checks, dev verifies the PR against `main`. The manager moves Jira to **In Review** and comments with the link. A human reviews and merges.
+5. The team commits the application changes locally on a feature branch. For authorized Jira delivery, dev publishes that commit and verifies the PR against `main`. The manager moves Jira to **In Review** and comments with the link. A human reviews and merges.
+
+### Implement Jira feedback on an open PR
+
+“Summarize the latest feedback on APP-123” authorizes a read. “Implement the latest Jira feedback on APP-123 and update its existing PR” authorizes the team to change the application, commit the fixes and push to the same PR.
+
+1. The manager reads the issue and comments, checks edits and timestamps and matches the registered repository to the earlier review handoff. Dev verifies that the PR is open and ready for review, then checks its number, URL, repository, `main` base, feature branch and head commit. A clean checkout can contain local commits ahead of the PR. The manager reviews those changes before including them.
+2. The manager turns the feedback into observable checks in the application's `requirements.md`. For example, if a reviewer asks for real weather without a Google key, dev starts the server with the key cleared and checks a city outside the sample set. Tests should exercise the provider request, returned forecast, attribution and failure handling. The writer compares the setup instructions with actual behavior. If only documentation changed, the team needs evidence that the existing code already passes the checks. Record any unavailable live checks separately.
+3. After local verification and commit, dev rechecks the original PR and its recorded head, pushes the reviewed commit by fast-forward and verifies that the same open PR now points to that commit. The manager reports the PR link, commit and test results and reuses the Jira review handoff.
+
+Dev runs these commands from the control root at the inspection and publication steps respectively. Use the verified checkout and PR URL from the handoff. Substitute the assigned alias, branch and key. The PR title or body must include the key as a standalone identifier.
+
+```sh
+python3 -B tools/feature.py inspect-review weather-app feature/create_homepage APP-123 \
+  --checkout "$checkout" --pr "$url"
+```
+
+Save the result's `base` as `original_head`. This is the PR's original head commit, distinct from its target branch `main`. Review the local `head` and any `ahead` commits. After final review, use the full approved commit ID as `reviewed_head`.
+
+```sh
+python3 -B tools/feature.py update weather-app feature/create_homepage APP-123 \
+  --checkout "$checkout" --pr "$url" --base "$original_head" --head "$reviewed_head"
+```
+
+If the PR closed, its branch changed or a colleague pushed another commit, stop and inspect the latest state. Keep local work and review any differences before resuming. If a push succeeded but verification failed, check the same PR's head first. Retry `update` with the original arguments. When the PR already points to the approved commit, the command returns its URL without another push. If only the Jira handoff failed, retry that step alone.
+
+[tests/test_review.py](tests/test_review.py) exercises inspection, update and retry using simulated service calls. The offline suite checks how the workflow handles a changed PR head. A live update also depends on the account's access and branch settings.
+
+### Automatic local commits
+
+Codex and Copilot follow the same [team instructions](AGENTS.md). **Only dev's assigned application implementation gets an automatic local commit.** You control staging and commits in this agent repository. For example, if dev registers a weather app and implements city search, dev commits the search feature in the weather app and leaves the change to `repositories.json` unstaged here. Read-only work, standalone planning or documentation, and tasks with no changes produce no automatic commit. You can also ask dev to leave application edits uncommitted.
+
+Before editing, dev records the branch, starting commit, staged files and other local changes. Shared hooks require a feature branch such as `feature/create_homepage`. Once checks pass, the writer verifies the documentation and usage figures. The manager reviews the application's final diff and sends dev the exact implementation and test paths along with any related changes to `requirements.md`, `doc.md` and `usage.csv`. Dev reviews the staged diff, commits with hooks enabled and verifies the new HEAD, changed paths and remaining work. This keeps unrelated edits out of the commit.
+
+To check a handoff, run these read-only commands in the application checkout.
+
+```sh
+git show --oneline --name-status HEAD
+git status --short --branch
+```
+
+Match the ID and file list to the handoff. A clean checkout shows only the branch line in the second command. Any pre-existing edits should still be present. If a hook fails or ownership is unclear, the team reports the affected files. On retry, dev checks the recorded commit first and resumes the unfinished step. Pushing and opening a PR require separate authorization, which Jira delivery by key includes.
 
 ### Recovery and verification
 
@@ -91,7 +132,14 @@ Run the offline tests in the quick start above to exercise story parsing and rep
 
 ## Task and token usage
 
-The writer maintains a task history in the root `doc.md` of each repository. For example, a second feature on the same Jira ticket gets its own entry. If a review corrects a count for the same work, update that entry and recompute the subtotal. Keep application work in the application's history.
+Open [usage.csv](usage.csv) in a spreadsheet. Filter by `task` (for example, `usage-csv`) and sum `total_tokens` across roles to see how many tokens the team used for that task. Each repository keeps its own file.
+
+**CustomAgentTeamExperiment** measured **7,750,711 tokens** across CSV reporting and the automatic commit and PR update workflow. Coverage is **2 of 2 recorded tasks**, with counts for the manager, dev and writer through their individual UTC cutoffs. Later verification falls outside these counts.
+
+- `repository_share_pct` divides a row's total by all measured tokens for that repository. Adding a task can change earlier shares. Rounded values may sum to slightly above or below 100%.
+- `cache_hit_pct` divides cached input by input for that row. For a task-wide rate, divide the sum of cached input by the sum of input. Both percentage columns use a 0–100 scale. A missing or zero denominator gives `unavailable`.
+- Cached input is part of input, and reasoning output is part of output. Use the provider's total directly. Repeated context counts toward token volume. Pricing varies by model and cache use.
+- The `model` column lists the models observed when token counts increased. If a role switched models, the row gives their combined usage. Count that row once. Missing metrics appear as `unavailable`.
 
 ### Reproduce a measurement
 
@@ -101,9 +149,22 @@ From the control root, run the following in the relevant Codex thread with the t
 python3 -B tools/usage.py --start 2026-12-28T21:30:21Z --end 2026-12-28T21:32:45Z
 ```
 
-[tools/usage.py](tools/usage.py) reads local Codex usage events and calculates the change in cumulative counters. Each worker can send its own measured figures and cutoff to the manager. Include only distinct, attributable intervals. If a thread covers multiple repositories, use a separate interval for each project when possible. Mark shared work as unallocated when the boundaries are unclear.
+[tools/usage.py](tools/usage.py) reads the current worker's local Codex thread using `CODEX_THREAD_ID`. It subtracts the last cumulative counters before the start from the final counters in the interval. For a fresh session, the first observation can establish a zero baseline when the first total matches the first request. Both boundaries are inclusive. Omit `--end` to capture the latest observation. Save the JSON result with its `through` cutoff for the manager. Later review and publication fall outside that snapshot.
 
-Cached input is included in input. Adding it again would overstate usage. Total tokens measure processing volume, including repeated context. Pricing varies by model and cache use. Record the source, participating roles and last measured event. Later handoff and publication steps fall outside the reported cutoff.
+### Write a CSV snapshot
 
-### CustomAgentTeamExperiment
+Try this offline example with Python 3.9+ from the control root. It writes synthetic figures to a temporary folder.
 
+```sh
+report_dir=$(mktemp -d)
+python3 -B tools/usage.py --csv "$report_dir/usage.csv" --repository example \
+  --task demo --description 'Review feedback' --role dev \
+  --snapshot '{"from":"2026-12-29T18:03:32Z","through":"2026-12-29T18:04:00Z","input_tokens":100,"cached_input_tokens":40,"output_tokens":20,"total_tokens":120}'
+cat "$report_dir/usage.csv"
+```
+
+Expect one data row with 120 tokens, a 100% share and 40% cached input. Repeat the Python command with the same path to verify the row count stays at one. [tests/test_usage.py](tests/test_usage.py) demonstrates how replacing a snapshot prevents retries from inflating a report. The same technique works for job reports that may be submitted twice.
+
+For real work, dev writes each role's snapshot in sequence to the selected repository's root `usage.csv`. Use a stable task key and a separate key for a distinct follow-up. Replace `--snapshot` with `--start` and optionally `--end` to measure the current Codex thread directly. For Copilot, pass the client's task-level counters with `--snapshot` and `--source Copilot`. Keep session IDs, logs and prompts private.
+
+Only include distinct, attributable intervals. When a thread covers multiple projects, separate the work by time or mark shared work as unallocated. If counters reset or a baseline is missing, use `--snapshot '{}'` to record the role with unavailable counts. The tool excludes missing totals from the denominator.

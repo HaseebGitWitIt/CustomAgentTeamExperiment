@@ -13,6 +13,7 @@ A delegated worker keeps its assigned role even if it inherits the manager's con
 - Manager owns `requirements.md`, dev owns implementation and tests, and writer owns `doc.md`. Preserve existing user work.
 - Dev and writer may message each other directly in their existing threads. Neither may invoke, resume or assign work to another agent. If peer messaging is unavailable or a peer has finished, send the manager the message for relay.
 - Dev shares the design early and sends final commands, evidence and limitations. Writer asks specific questions and reports discrepancies to dev. Send scope questions and unresolved disagreements to the manager. Avoid circular waits. Each worker can report interim findings and let the manager resume it.
+- Automatic local commits apply only to dev's assigned application implementation and its reviewed task files. Never automatically stage or commit the control repository, even during application delivery or registry updates. Leave control changes for the user. Respect read-only tasks and explicit opt-outs. Verify each application commit. Publication requires its own authorization.
 
 ## Service boundaries
 
