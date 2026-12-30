@@ -11,6 +11,8 @@ from uuid import UUID
 FIELDS = ("input_tokens", "cached_input_tokens", "output_tokens", "total_tokens")
 REASONING = "reasoning_output_tokens"
 UNKNOWN = "unavailable"
+PENDING = "pending"
+ROLES = ("manager", "dev", "writer")
 KEY = ("repository", "task", "role")
 COLUMNS = ("repository", "task", "description", "role", "source", "model", "from", "through",
            *FIELDS[:-1], REASONING, "total_tokens", "repository_share_pct", "cache_hit_pct")
@@ -85,34 +87,31 @@ def percentage(part, total):
     return f"{100 * int(part) / int(total):.2f}"
 
 
-def write_snapshot(path, repository, task, description, role, source, snapshot):
-    """Replace a role's measurement and refresh shares across the repository."""
-    row = dict(repository=repository, task=task, description=description, role=role,
-               source=source, model=snapshot.get("model") or UNKNOWN)
-    for field in ("from", "through"):
-        value = snapshot.get(field)
-        row[field] = timestamp(value).isoformat() if value and value != UNKNOWN else UNKNOWN
-    for field in (*FIELDS, REASONING):
-        value = snapshot.get(field)
-        if value is None or value == UNKNOWN:
-            row[field] = UNKNOWN
-        elif type(value) is int and value >= 0:
-            row[field] = str(value)
-        else:
-            raise ValueError(f"Invalid {field}")
+def read_rows(path, repository):
+    if path.is_symlink():
+        raise ValueError("Refusing a symbolic link for usage.csv.")
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8", newline="") as file:
+        reader = csv.DictReader(file, strict=True)
+        if reader.fieldnames != list(COLUMNS):
+            raise ValueError("Unexpected CSV header.")
+        rows = list(reader)
+    seen = set()
+    for row in rows:
+        if None in row or None in row.values() or row["repository"] != repository:
+            raise ValueError("Invalid row or different repository.")
+        key = tuple(row[k] for k in KEY)
+        if key in seen:
+            raise ValueError("Duplicate task role.")
+        seen.add(key)
+        for field in (*FIELDS, REASONING):
+            if row[field] != UNKNOWN and not row[field].isdecimal():
+                raise ValueError(f"Invalid {field}")
+    return rows
 
-    rows = []
-    if path.exists():
-        with path.open(encoding="utf-8", newline="") as file:
-            reader = csv.DictReader(file)
-            if reader.fieldnames != list(COLUMNS):
-                raise ValueError("Unexpected CSV header.")
-            for old in reader:
-                if None in old or None in old.values() or old["repository"] != repository:
-                    raise ValueError("Invalid row or different repository.")
-                if any(old[key] != row[key] for key in KEY):
-                    rows.append(old)
-    rows.append(row)
+
+def save_rows(path, rows):
     total = sum(int(item["total_tokens"]) for item in rows if item["total_tokens"] != UNKNOWN)
     for item in rows:
         item["repository_share_pct"] = percentage(item["total_tokens"], total)
@@ -129,38 +128,117 @@ def write_snapshot(path, repository, task, description, role, source, snapshot):
         Path(temp.name).unlink(missing_ok=True)
 
 
+def task_rows(rows, task, description):
+    selected = {row["role"]: row for row in rows if row["task"] == task}
+    if any(row["description"] != description for row in selected.values()):
+        raise ValueError("Task key already has a different description.")
+    return selected
+
+
+def initialize(path, repository, task, description, roles):
+    """Fill missing roles without resetting measurements on a retry."""
+    rows = read_rows(path, repository)
+    existing = task_rows(rows, task, description)
+    missing = [role for role in roles if role not in existing]
+    if missing:
+        for role in missing:
+            row = dict.fromkeys(COLUMNS, UNKNOWN)
+            row.update(repository=repository, task=task, description=description,
+                       role=role, source=PENDING)
+            rows.append(row)
+        save_rows(path, rows)
+
+
+def check_task(path, repository, task, description, roles):
+    """Validate the requested roles and any additional roles already started."""
+    rows = task_rows(read_rows(path, repository), task, description)
+    missing = [role for role in roles if role not in rows]
+    pending = [role for role, row in rows.items() if row["source"] in ("", PENDING)]
+    if missing or pending:
+        raise ValueError(f"Missing roles: {', '.join(missing) or 'none'}. "
+                         f"Pending roles: {', '.join(pending) or 'none'}.")
+    measured = [int(row["total_tokens"]) for row in rows.values() if row["total_tokens"] != UNKNOWN]
+    gaps = [role for role, row in rows.items() if row["total_tokens"] == UNKNOWN]
+    return {"task": task, "measured_roles": len(measured), "roles": len(rows),
+            "total_tokens": sum(measured) if measured else UNKNOWN, "unavailable_roles": gaps}
+
+
+def write_snapshot(path, repository, task, description, role, source, snapshot):
+    """Replace a role's measurement and refresh shares across the repository."""
+    if not source.strip() or source == PENDING:
+        raise ValueError("Supply a source for the snapshot.")
+    row = dict(repository=repository, task=task, description=description, role=role,
+               source=source, model=snapshot.get("model") or UNKNOWN)
+    for field in ("from", "through"):
+        value = snapshot.get(field)
+        row[field] = timestamp(value).isoformat() if value and value != UNKNOWN else UNKNOWN
+    for field in (*FIELDS, REASONING):
+        value = snapshot.get(field)
+        if value is None or value == UNKNOWN:
+            row[field] = UNKNOWN
+        elif type(value) is int and value >= 0:
+            row[field] = str(value)
+        else:
+            raise ValueError(f"Invalid {field}")
+
+    rows = [old for old in read_rows(path, repository) if any(old[key] != row[key] for key in KEY)]
+    rows.append(row)
+    save_rows(path, rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--thread", default=os.environ.get("CODEX_THREAD_ID"), type=UUID)
+    parser.add_argument("--thread", type=UUID)
     origin = parser.add_mutually_exclusive_group(required=True)
     origin.add_argument("--start", type=timestamp)
     origin.add_argument("--snapshot", type=json.loads, help="Measured JSON object supplied by a role")
+    origin.add_argument("--init", action="store_true", help="Add pending rows for missing roles")
+    origin.add_argument("--check", action="store_true", help="Verify all expected roles have reported")
     parser.add_argument("--end", type=timestamp, default=datetime.now(timezone.utc))
     parser.add_argument("--csv", type=Path, help="Repository usage.csv to update")
     parser.add_argument("--task", help="Stable task key")
     parser.add_argument("--description")
-    parser.add_argument("--role", choices=("dev", "writer", "manager"))
+    parser.add_argument("--role", choices=ROLES, action="append",
+                        help="Repeat for a partial team with --init or --check. Default is all three roles.")
     parser.add_argument("--source", default="Codex")
     parser.add_argument("--repository", help="Defaults to the CSV parent directory name")
     args = parser.parse_args()
-    if args.csv and not (args.task and args.description and args.role):
-        parser.error("Supply --task, --description and --role with --csv.")
-    if args.start is None and not (args.csv and isinstance(args.snapshot, dict)):
+    if args.start is None and not args.csv:
+        parser.error("Supply --csv for task reporting.")
+    if args.csv and not (args.task and args.task.strip() and args.description and args.description.strip()):
+        parser.error("Supply --task and --description with --csv.")
+    if args.csv:
+        if args.csv.is_symlink():
+            parser.error("Refusing a symbolic link for usage.csv.")
+        repository = args.repository or args.csv.absolute().parent.name
+    if args.init or args.check:
+        roles = tuple(dict.fromkeys(args.role or ROLES))
+        try:
+            if args.init:
+                initialize(args.csv, repository, args.task, args.description, roles)
+            else:
+                print(json.dumps(check_task(args.csv, repository, args.task, args.description, roles)))
+        except (OSError, ValueError, csv.Error) as exc:
+            parser.error(f"Usage report failed: {exc}")
+        return
+    if args.csv and len(args.role or []) != 1:
+        parser.error("Supply exactly one --role with a measurement.")
+    if args.start is None and not isinstance(args.snapshot, dict):
         parser.error("Supply --csv and a JSON object with --snapshot.")
     try:
         result = args.snapshot
         if args.start:
-            if not args.thread:
+            thread = args.thread or os.environ.get("CODEX_THREAD_ID")
+            if not thread:
                 parser.error("Supply --thread or CODEX_THREAD_ID.")
             root = Path(os.getenv("CODEX_HOME") or Path.home() / ".codex") / "sessions"
-            matches = list(root.glob(f"**/*-{args.thread}.jsonl"))
+            matches = list(root.glob(f"**/*-{UUID(str(thread))}.jsonl"))
             if len(matches) != 1 or matches[0].is_symlink():
                 parser.error("Usage unavailable. Expected one local Codex session.")
             with matches[0].open(encoding="utf-8") as file:
                 result = measure(file, args.start, args.end)
         if args.csv:
-            write_snapshot(args.csv, args.repository or args.csv.resolve().parent.name,
-                           args.task, args.description, args.role, args.source, result)
+            write_snapshot(args.csv, repository, args.task, args.description, args.role[0], args.source, result)
         else:
             print(json.dumps(result))
     except (OSError, KeyError, TypeError, AttributeError, ValueError, csv.Error) as exc:

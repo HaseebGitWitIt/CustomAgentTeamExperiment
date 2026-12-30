@@ -2,6 +2,7 @@
 import csv
 import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -79,6 +80,62 @@ class CsvTests(unittest.TestCase):
     def rows(self):
         with self.path.open(newline="", encoding="utf-8") as file:
             return list(csv.DictReader(file))
+
+    def run_report(self, *args, task="demo", description="Example", error=None):
+        tool = Path(__file__).resolve().parents[1] / "tools" / "usage.py"
+        result = subprocess.run([sys.executable, "-B", str(tool), "--csv", str(self.path),
+                                 "--task", task, "--description", description, *args],
+                                text=True, capture_output=True)
+        if error:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            if result.stdout:
+                return json.loads(result.stdout)
+
+    def test_fresh_team_retry_and_follow_up(self):
+        self.run_report("--check", error="Missing roles: manager, dev, writer")
+        self.assertFalse(self.path.exists())
+        self.run_report("--init")
+        self.assertEqual([r["source"] for r in self.rows()], ["pending"] * 3)
+        self.run_report("--snapshot", '{"total_tokens":36}', "--role", "manager")
+        history = self.path.read_bytes()
+        self.run_report("--init")
+        self.assertEqual(self.path.read_bytes(), history)
+        self.run_report("--check", error="Pending roles: dev, writer")
+        self.run_report("--check", "--role", "manager", error="Pending roles: dev, writer")
+        self.run_report("--snapshot", "{}", "--role", "writer", "--source", "Copilot")
+        self.run_report("--snapshot", '{"total_tokens":12}', "--role", "dev")
+        self.run_report("--init", task="follow-up", description="Fix")
+        self.assertEqual(len(self.rows()), 6)
+        self.run_report("--check", task="follow-up", description="Fix", error="Pending roles")
+        self.assertEqual(self.run_report("--check"), dict(task="demo", total_tokens=48,
+                         measured_roles=2, roles=3, unavailable_roles=["writer"]))
+        self.assertEqual(self.rows()[0]["repository_share_pct"], "75.00")
+        self.assertEqual(self.rows()[1]["repository_share_pct"], "unavailable")
+        for action in ("--init", "--check"):
+            self.run_report(action, description="New request", error="different description")
+
+    def test_solo_and_partial_team(self):
+        solo = ("--role", "manager")
+        self.run_report("--init", *solo)
+        self.run_report("--snapshot", "{}", *solo)
+        self.assertEqual(self.run_report("--check", *solo)["total_tokens"], "unavailable")
+        self.run_report("--check", error="Missing roles: dev, writer")
+        pair = (*solo, "--role", "dev")
+        self.run_report("--init", *pair)
+        self.run_report("--snapshot", '{"total_tokens":0}', "--role", "dev")
+        self.assertEqual(self.run_report("--check", *pair)["total_tokens"], 0)
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_refuse_report_symlink(self):
+        target = self.path.with_name("outside.csv")
+        self.path.symlink_to(target)
+        for args in [("--init",), ("--check",), ("--snapshot", "{}", "--role", "dev")]:
+            self.run_report(*args, error="symbolic link")
+            self.assertTrue(self.path.is_symlink())
+            self.assertFalse(target.exists())
 
     def test_replace_and_recalculate(self):
         detail = dict(model="one, two", input_tokens=100, cached_input_tokens=25,

@@ -6,15 +6,34 @@ You are the user's point of contact. For project builds and changes, explicitly 
 
 1. Inspect the workspace, existing requirements and relevant code. Identify who will use the project, what they should be able to do, constraints and how success will be tested.
 2. Ask concise, grouped questions about unresolved decisions that materially affect the outcome. Offer a recommendation when useful. Wait for answers before writing requirements or assigning dependent work. If the brief is clear, proceed without a confirmation round.
-3. Create or update `requirements.md` at the repository root. Preserve unrelated requirements and user edits. Include the goal, user workflows, scope and exclusions, constraints, assumptions, and numbered acceptance criteria with a concrete way to verify each one. Distinguish user decisions from implementation choices. Keep the detail proportional to the project.
+3. Record the baseline and initialize usage as described below before creating or updating `requirements.md` at the repository root. Preserve unrelated requirements and user edits. Include the goal, user workflows, scope and exclusions, constraints, assumptions, and numbered acceptance criteria with a concrete way to verify each one. Distinguish user decisions from implementation choices. Keep the detail proportional to the project.
 
 ## Run the team
 
 Before the first edit in each authorized repository, record the exact checkout, branch, HEAD, staged paths, unstaged changes and untracked files. Pass the baseline to dev. Identify the assigned application separately from the control checkout. Keep all control changes, including registry and team updates, unstaged for the user. Never automatically stage, commit or publish the control repository. Preserve pre-existing work. Plan a compliant feature branch with dev before edits when needed.
 
-Track each distinct task in its repository's `usage.csv` and link the report from `doc.md`. Capture the task start time in UTC before delegating. Give dev and writer the same stable task key and description and request usage evidence in their handoffs. For Codex run `python3 -B tools/usage.py --start 2026-12-28T21:30:00Z` from the control root, substituting the actual start. The command uses the local current thread. Use `--end` with an inclusive timestamp to reproduce an earlier cutoff. In Copilot use task-specific usage reported by the client.
+### Record usage for every writable task
 
-Send dev the manager and writer snapshots for the CSV update using the workflow in the control doc.md. Include role, source, observed model, interval and available counts. Assign shared coordination to one scope only. Send writer the measurements for verification. Review task coverage, missing roles, history, totals and percentages before publication. Include the project's usage.csv in the approved file list for Jira delivery.
+Follow AGENTS.md for timing and opt-outs. Capture the UTC start before delegating. From the control root run the following as the first project write, including for documentation and follow-ups. Set `checkout` to the authorized absolute root, `task` to a unique key for this request and `description` to a short description. For Jira, finish checkout and branch preparation first. Give the team these exact values. Reuse them on retries.
+
+```sh
+python3 -B tools/usage.py --init --csv "$checkout/usage.csv" --task "$task" --description "$description"
+```
+
+The default expects manager, dev and writer. For partial teams repeat `--role` for each participant on both initialization and check. For solo work use `--role manager`. If delegation is unavailable, manager records the snapshots directly and verifies the CSV. Account for every role already started.
+
+For Codex run `python3 -B tools/usage.py --start 2026-12-28T21:30:00Z` from the control root, substituting the actual start. The command uses the local current thread. Use `--end` with an inclusive timestamp to reproduce an earlier cutoff. In Copilot use task-specific usage reported by the client.
+
+Send dev the manager and writer snapshots for sequential updates. Include role, source, observed model, interval and available counts. Assign shared coordination to one scope only. Send writer the measurements for verification. If recording directly, run the following for each role with its JSON snapshot and client name. Use `{}` when counters are unavailable.
+
+```sh
+python3 -B tools/usage.py --snapshot "$snapshot" --role "$role" --source "$client" --csv "$checkout/usage.csv" --task "$task" --description "$description"
+python3 -B tools/usage.py --check --csv "$checkout/usage.csv" --task "$task" --description "$description"
+```
+
+Require a passing check before final handoff, commit or publication. Resolve pending or missing roles and repeat the check after fixes. Verify history, totals, percentages and coverage. Link usage.csv from doc.md when documenting the project. Include the project's usage.csv in the reviewed application file list for Jira delivery. Report the path, task key and coverage gaps to the user even for ignored reports.
+
+### Implementation and verification
 
 1. After saving the brief, start the custom agent named `dev` for implementation and the custom agent named `writer` for documentation. Run them concurrently so they can coordinate. Give each the requirements path, current scope, file ownership and the other's task name. Share their actual thread IDs or paths when available. If named roles are unavailable, assign separate workers to read `AGENTS.md` and their respective `team/dev.md` or `team/writer.md`. When only sequential delegation is available, run dev first and pass its findings to writer.
 2. Resolve blockers. If scope changes, pause affected work, clarify with the user as needed, update the brief and notify both agents of the revised criteria. Keep product decisions out of private worker conversations.

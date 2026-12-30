@@ -134,7 +134,6 @@ Run the offline tests in the quick start above to exercise story parsing and rep
 
 Open [usage.csv](usage.csv) in a spreadsheet. Filter by `task` (for example, `usage-csv`) and sum `total_tokens` across roles to see how many tokens the team used for that task. Each repository keeps its own file.
 
-**CustomAgentTeamExperiment** measured **7,750,711 tokens** across CSV reporting and the automatic commit and PR update workflow. Coverage is **2 of 2 recorded tasks**, with counts for the manager, dev and writer through their individual UTC cutoffs. Later verification falls outside these counts.
 
 - `repository_share_pct` divides a row's total by all measured tokens for that repository. Adding a task can change earlier shares. Rounded values may sum to slightly above or below 100%.
 - `cache_hit_pct` divides cached input by input for that row. For a task-wide rate, divide the sum of cached input by the sum of input. Both percentage columns use a 0–100 scale. A missing or zero denominator gives `unavailable`.
@@ -151,20 +150,92 @@ python3 -B tools/usage.py --start 2026-12-28T21:30:21Z --end 2026-12-28T21:32:45
 
 [tools/usage.py](tools/usage.py) reads the current worker's local Codex thread using `CODEX_THREAD_ID`. It subtracts the last cumulative counters before the start from the final counters in the interval. For a fresh session, the first observation can establish a zero baseline when the first total matches the first request. Both boundaries are inclusive. Omit `--end` to capture the latest observation. Save the JSON result with its `through` cutoff for the manager. Later review and publication fall outside that snapshot.
 
-### Write a CSV snapshot
+### Start and verify a task report
 
-Try this offline example with Python 3.9+ from the control root. It writes synthetic figures to a temporary folder.
+The manager's first authorized write initializes the assigned repository's root `usage.csv` for the participating roles. This includes documentation, fixes and Jira follow-ups. Reuse the same task key and description for retries. Give a distinct follow-up its own key. Skip recording for read-only work or when the user opts out.
+
+This control checkout ignores [usage.csv](usage.csv) in [.gitignore](.gitignore), so the report lives locally. For Jira delivery, wait for checkout and branch preparation. Use the verified application's absolute path to `usage.csv` and include it in the reviewed files.
+
+Try this offline example with Python 3.9+ from the control root. It simulates a measured dev handoff and two missing counters in a temporary folder.
 
 ```sh
 report_dir=$(mktemp -d)
-python3 -B tools/usage.py --csv "$report_dir/usage.csv" --repository example \
-  --task demo --description 'Review feedback' --role dev \
+report() {
+  python3 -B tools/usage.py --csv "$report_dir/usage.csv" --repository example \
+    --task demo --description 'Review feedback' "$@"
+}
+report --init
+report --role dev \
   --snapshot '{"from":"2026-12-29T18:03:32Z","through":"2026-12-29T18:04:00Z","input_tokens":100,"cached_input_tokens":40,"output_tokens":20,"total_tokens":120}'
+report --role manager --snapshot '{}'
+report --role writer --snapshot '{}'
+report --check
 cat "$report_dir/usage.csv"
 ```
 
-Expect one data row with 120 tokens, a 100% share and 40% cached input. Repeat the Python command with the same path to verify the row count stays at one. [tests/test_usage.py](tests/test_usage.py) demonstrates how replacing a snapshot prevents retries from inflating a report. The same technique works for job reports that may be submitted twice.
+Expect three rows and **partial coverage**. Dev contributes all 120 measured tokens with 40% cached input. Manager and writer have unavailable totals. If every role lacks counters, the total reads `unavailable`. Repeat `report --init` and `report --check` in the same shell to verify the measurements survive a retry. [tests/test_usage.py](tests/test_usage.py) covers repeat submissions.
 
-For real work, dev writes each role's snapshot in sequence to the selected repository's root `usage.csv`. Use a stable task key and a separate key for a distinct follow-up. Replace `--snapshot` with `--start` and optionally `--end` to measure the current Codex thread directly. For Copilot, pass the client's task-level counters with `--snapshot` and `--source Copilot`. Keep session IDs, logs and prompts private.
+Each worker sends the manager a snapshot with the role, source, model, UTC interval and available counters. Dev writes the handoffs sequentially. Writer verifies the report against the handoffs. If delegation is unavailable and the manager works alone, the manager records and verifies the task using `--role manager` for both `--init` and `--check`. For a smaller team, repeat `--role` for each participant.
+
+For Codex, replace `--snapshot` with `--start` and optionally `--end` to measure the current thread. For Copilot, pass the client's task-level counters with `--snapshot` and `--source Copilot`. Keep session IDs, logs and prompts private.
 
 Only include distinct, attributable intervals. When a thread covers multiple projects, separate the work by time or mark shared work as unallocated. If counters reset or a baseline is missing, use `--snapshot '{}'` to record the role with unavailable counts. The tool excludes missing totals from the denominator.
+
+Before handoff, commit or publication, run `--check` for the exact task and expected roles. A missing file, missing role or pending snapshot fails the check. Restore missing rows with `--init`, collect outstanding handoffs and rerun the check. Report the CSV path, task key, measured total and any unavailable roles.
+
+## Architecture and code flow
+
+### Where the team works
+
+Start with the [team rules](AGENTS.md). The [manager](team/manager.md) coordinates the work, [dev](team/dev.md) prepares the checkout and implements the story, and the [writer](team/writer.md) traces the finished code to keep these diagrams current. The application checkout holds the story files. The tools run from the control repository.
+
+```mermaid
+flowchart TD
+    subgraph Control["Control repository"]
+        Manager["Manager"] -->|Reads and updates stories| JiraTool["tools/jira_mcp.py"]
+        Manager -->|Assigns implementation| Dev["Dev"]
+        Manager -->|Assigns documentation| Writer["Writer"]
+        Dev -->|Selects checkout| Provision["tools/provision.py"]
+        Provision -->|Reads and registers mappings| Registry["repositories.json"]
+        Dev -->|Manages branches and PRs| Feature["tools/feature.py"]
+    end
+    JiraTool --> Jira["Jira Cloud"]
+    Feature --> GitHub["GitHub"]
+    subgraph App["Selected application checkout"]
+        Brief["requirements.md"]
+        Code["Source and tests"]
+        Docs["doc.md"]
+    end
+    Manager -->|Writes| Brief
+    Dev -->|Implements and tests| Code
+    Writer -->|Documents| Docs
+    Writer -.->|Checks against| Code
+```
+
+### Follow APP-123 from Jira to review
+
+For a new story with `Repository: weather-app`, start at `jira_get_issue` in [tools/jira_mcp.py](tools/jira_mcp.py). Follow `weather-app` into [tools/provision.py](tools/provision.py), then use the selected checkout to trace the branch and PR in [tools/feature.py](tools/feature.py). The verified PR URL returns to `jira_mark_in_review` in the Jira tool.
+
+```mermaid
+flowchart TD
+    Issue["Manager · jira_mcp.py · issue()"] -->|deliveryRepository| Inspect["Dev · provision.py · inspect_target()"]
+    Inspect --> Approval{"Does the plan require approval?"}
+    Approval -->|Yes| Consent{"Did the user approve this exact plan?"}
+    Consent -->|No| Pause["Pause before preparing the checkout"]
+    Consent -->|Yes| Prepare["provision.py · prepare()"]
+    Approval -->|No| Prepare
+    Prepare -->|Plan changed| Inspect
+    Prepare -->|Verified checkout| Branch["feature.py · start()"]
+    Branch --> Work["Team writes the brief, implements, tests and verifies docs"]
+    Work -->|Checks pass and manager reviews the diff| Commit["Dev commits the reviewed application files"]
+    Commit --> Publish["feature.py · publish()"]
+    Publish -->|PR head matches the commit| Review["Manager · jira_mcp.py · mark_in_review()"]
+    Publish -->|Verification fails| Halt["Inspect the PR before retrying publication"]
+    Review --> Done["Jira shows In Review with the PR link"]
+```
+
+To see why `prepare()` inspects the target again, follow [test_stale_approval](tests/test_provision.py). The test changes the repository state between inspection and preparation, then checks that dev stops before running Git. Run it offline from the control root.
+
+```sh
+python3 -B -m unittest discover -s tests -p test_provision.py -k test_stale_approval -v
+```
