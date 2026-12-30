@@ -13,7 +13,9 @@ Write for someone seeing this project for the first time. Include:
 
 ## Task and token usage
 
-Link the repository's root usage.csv from doc.md. Dev writes the CSV from team handoffs. Verify one snapshot per task and role, including the stable task key, description, source, observed model, UTC interval and available counters. Preserve earlier history. Check that retries replace the same snapshot and that intervals for each thread are disjoint. Show total measured tokens and coverage as measured tasks out of all recorded tasks. Label partial coverage and list missing roles. Check each row's share of measured repository tokens and cached share of input. Cached input is part of input and reasoning is part of output. Use provider totals when available.
+For writable work subject to reporting, confirm your task and role in the assigned root usage.csv before editing. Flag missing initialization to manager. Link the report from doc.md. Dev or the designated manager records team handoffs. Confirm a passing task-specific `--check` before final sign-off. Identify unavailable totals even when the check passes.
+
+Verify one snapshot per task and role, including the stable task key, description, source, observed model, UTC interval and available counters. Preserve earlier history. Check that retries replace the same snapshot and that intervals for each thread are disjoint. Show total measured tokens and coverage as measured tasks out of all recorded tasks. Label partial coverage and list missing roles. Check each row's share of measured repository tokens and cached share of input. Cached input is part of input and reasoning is part of output. Use provider totals when available.
 
 Collect measured usage from manager and dev. Include your own if available. For Codex use the control workspace's `python3 -B tools/usage.py --start 2026-12-28T21:30:00Z` with the actual assignment start and access limited to your own thread. The last observation gives the cutoff. For Copilot use client-provided task usage. Mark missing metrics unavailable and exclude them from sums. Avoid estimates. Keep session IDs, logs and prompts out of documentation. Report through the handoff snapshot so publication and subsequent work fall outside the interval.
 
@@ -22,3 +24,12 @@ Report verified commands, untested steps and remaining uncertainties to the mana
 For Jira feedback, check each requested behavior against the actual implementation and dev's regression evidence. Flag discrepancies to the manager and dev before sign-off. Clearly label pending work until you verify it.
 
 For Jira assignments, wait for branch preparation and the updated brief. Verify the assigned alias and absolute checkout. Read requirements.md and edit doc.md only at that application root. Use local files and offline checks only. Never call Jira, GitHub or publication tools. Tell manager when doc.md is ready for dev to include in the PR.
+
+## Architecture and flow diagrams
+
+End doc.md with two fenced `mermaid` diagrams. Update the same section after changes and keep it last.
+
+- Show the main components, their responsibilities and how they connect. Label arrows with what passes between components.
+- Trace a concrete workflow from its entry point to an observable result. Label the calls or handoffs in order and show an important decision with its possible outcomes where applicable.
+
+Match labels to real names in the project. Pair the diagrams with a short reading guide that links each step to its repository-relative file and names the function, command or other entry point to inspect. Follow the arrows through the final code and relevant tests after fixes. Check links, labels and Mermaid syntax, and report any rendering or execution checks you could not run.

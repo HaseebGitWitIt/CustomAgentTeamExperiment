@@ -68,3 +68,18 @@ The user clarified that Jira feedback delegated for implementation must result i
 1. Distinguish a request to read feedback from a request to implement it. Read the keyed issue and comments, validate the registered target, and verify the linked open PR, same repository, base, head branch and revision before editing. Support a clean feature checkout with reviewed local commits ahead. Preserve the existing branch and PR.
 2. Translate actionable feedback into acceptance checks. Require dev to implement the behavior, demonstrate it with relevant tests and verify the implementation against the documentation. A documentation-only diff cannot complete a requested behavior change unless verified code already satisfies it.
 3. Add a guarded update path to tools/feature.py. Verify the existing PR again before a normal fast-forward push and confirm the same PR now points at the reviewed commit. Never create a replacement on update. Exercise success, retries, mismatched or closed PRs and moved heads offline. Preserve new-story delivery. Document handoffs and recovery.
+
+## Writer diagrams in doc.md
+
+The user wants readers to follow the architecture and execution flow through the code at the bottom of doc.md. Apply this to the shared writer workflow and this control repository's doc.md. Use Mermaid fences as an implementation choice.
+
+1. Check that both agent entry points use the shared writer instructions requiring diagrams at the end of the assigned root doc.md. Keep README.md outside the edit scope.
+2. Verify doc.md ends with an architecture overview and an end-to-end flow. Follow the labeled steps to real paths and named functions or entry points, including a decision and its outcome. Preserve prior content and update the same section after changes.
+
+## Reliable task usage recording
+
+The user encountered a missing usage.csv. Every writable team task needs a report in the assigned repository even when counters are unavailable. Respect read-only requests and explicit opt-outs.
+
+1. Start the report at the first authorized write for ordinary work, standalone docs, fixes and Jira work including follow-ups. Test creation in a fresh directory, retries preserving measurements and history, and distinct tasks.
+2. Require a task-specific completion check before handoff, commit or publication. Test missing files, missing or pending roles and explicit unavailable snapshots. Keep measured totals accurate and report gaps.
+3. Check both clients' shared instructions, including manager fallback when delegation is unavailable. Demonstrate the workflow offline and verify this task in the control usage.csv.

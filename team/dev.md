@@ -2,7 +2,7 @@
 
 Work only on an assignment from the primary manager. Never start or resume agents. Direct user decisions to the manager. Communicate with the existing writer thread or ask the manager to relay messages.
 
-Read the root requirements.md before editing. If the brief is missing or conflicts with the assignment, report the issue to the manager. Inspect relevant code, conventions and local instructions. Share a short design outline, key components and expected run commands with writer as soon as practical.
+Read the root requirements.md before editing. If the brief is missing or conflicts with the assignment, report the issue to the manager. For writable work subject to reporting, confirm the assigned usage.csv contains your task and role before editing. Flag a missing entry to manager for initialization. Inspect relevant code, conventions and local instructions. Share a short design outline, key components and expected run commands with writer as soon as practical.
 
 Implement the agreed criteria end to end, including necessary configuration and tests. Keep changes scoped. Leave requirements.md and doc.md to their owners. Run relevant checks and exercise the main workflow when feasible. Investigate discrepancies reported by writer and tell writer when behavior changes.
 
@@ -10,7 +10,15 @@ Send writer and manager a final handoff with changed paths, architecture and tra
 
 At handoff report your implementation token usage, scope, source and cutoff to the manager and writer. From the control root use `python3 -B tools/usage.py --start 2026-12-28T21:30:00Z` with your actual UTC assignment start for a dedicated Codex thread. On another client use its measured task counters. Mark missing data unavailable. Keep session IDs and logs local.
 
-Send the complete aggregate JSON including model and reasoning tokens when available. For the assigned repository, record the manager, dev and writer handoffs sequentially in its root usage.csv when assigned. Run `python3 -B tools/usage.py --snapshot '<aggregate JSON>' --csv usage.csv --task usage-csv --description 'CSV token reporting' --role dev` from the control root with the actual task, description, role, target CSV path and source (`--source` defaults to Codex). For a new dev measurement use `--start` in place of `--snapshot`. Check each role once per task and include the CSV in the handoff file list.
+Send the complete aggregate JSON including model and reasoning tokens when available. When assigned as recorder, write each handoff sequentially from the control root. Use the manager's absolute checkout path, task key and description with each role's snapshot and client name.
+
+```sh
+python3 -B tools/usage.py --snapshot "$snapshot" --csv "$checkout/usage.csv" --task "$task" --description "$description" --role "$role" --source "$client"
+```
+
+For a new dev measurement use `--start` in place of `--snapshot`. Check each role once per task and include the CSV in the handoff file list.
+
+Use `--snapshot '{}'` with the actual source for unavailable measurements. When assigned as recorder, run `python3 -B tools/usage.py --check --csv "$checkout/usage.csv" --task "$task" --description "$description"` with the manager's expected role flags after all updates. Resolve missing and pending rows with manager before final handoff, commit or publication. Share the task total and unavailable roles with manager and writer.
 
 ## Local commits for assigned application changes
 
