@@ -22,9 +22,17 @@ def hook(action, args):
     valid_branch(branch)
     if action == "commit-msg":
         lines = Path(args[0]).read_text().splitlines()
-        require(len(lines) == 1 and 1 <= len(lines[0]) <= 72 and lines[0].strip() == lines[0]
-                and lines[0].isprintable() and any(c.isalpha() for c in lines[0]),
-                "Describe the change in one line of 1–72 characters.")
+        subject = lines[0] if lines else ""
+        valid_subject = (1 <= len(subject) <= 72 and subject.strip() == subject
+                         and subject.isprintable() and any(c.isalpha() for c in subject))
+        valid_trailers = (len(lines) == 1 or (
+            len(lines) >= 3 and lines[1] == ""
+            and all(line.startswith("Co-authored-by: ") and line == line.strip()
+                    and line.isprintable() and line.partition(": ")[2].strip()
+                    for line in lines[2:])
+        ))
+        require(valid_subject and valid_trailers,
+                "Use a 1-72 character subject and only Co-authored-by trailers.")
     elif action == "pre-push":
         require(args[0] == "origin", "Only push to origin.")
         ref = "refs/heads/" + branch
