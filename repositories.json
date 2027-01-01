@@ -6,5 +6,13 @@
   "agent_created-calculator_app": {
     "path": "agent_created-calculator_app",
     "github": "HaseebGitWitIt/agent_created-calculator_app"
+  },
+  "agent_created-mak_assignment_1": {
+    "path": "agent_created-mak_assignment_1",
+    "github": "HaseebGitWitIt/agent_created-mak_assignment_1"
+  },
+  "agent_created-mak_assignment_2": {
+    "path": "agent_created-mak_assignment_2",
+    "github": "HaseebGitWitIt/agent_created-mak_assignment_2"
   }
 }
