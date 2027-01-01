@@ -57,6 +57,34 @@ class DescriptionTests(unittest.TestCase):
                 self.assertIsNone(self.route(value))
 
 
+class CommitMessageTests(unittest.TestCase):
+    def validate(self, message):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "COMMIT_EDITMSG"
+            path.write_text(message)
+            with patch.object(feature, "current", return_value="feature/kan-6-smtp-env"):
+                feature.hook("commit-msg", [str(path)])
+
+    def test_one_line_subject_and_coauthor_trailer(self):
+        self.validate("Add SMTP environment configuration\n")
+        self.validate(
+            "Add SMTP environment configuration\n\n"
+            "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>\n"
+        )
+
+    def test_rejects_commit_body_and_malformed_trailers(self):
+        messages = (
+            "Add SMTP environment configuration\n\nDetails here\n",
+            "Add SMTP environment configuration\n"
+            "Co-authored-by: Copilot <copilot@example.com>\n",
+            "Add SMTP environment configuration\n\nCo-authored-by: \n",
+            "x" * 73 + "\n",
+        )
+        for message in messages:
+            with self.subTest(message=message), self.assertRaises(ValueError):
+                self.validate(message)
+
+
 class ProvisionTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
