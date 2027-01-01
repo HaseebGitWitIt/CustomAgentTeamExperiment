@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from usage import measure, timestamp, write_snapshot
+from usage import copilot_snapshot, measure, timestamp, write_snapshot
 
 
 def at(second):
@@ -69,6 +69,99 @@ class UsageTests(unittest.TestCase):
         missing = measure([event(0, 1), event(1, 3)], timestamp(at(1)), timestamp(at(2)))
         self.assertEqual(missing["model"], "unavailable")
         self.assertIsNone(missing["reasoning_output_tokens"])
+
+
+def copilot_model(input_tokens, output_tokens, cache_read, reasoning):
+    return {"usage": {"inputTokens": input_tokens, "outputTokens": output_tokens,
+                      "cacheReadTokens": cache_read, "reasoningTokens": reasoning}}
+
+
+def copilot_report():
+    return {
+        "sessionStartTime": "2026-12-30T12:00:00Z",
+        "totalApiDurationMs": 9000,
+        "totalNanoAiu": 789,
+        "totalPremiumRequestCost": 4,
+        "tokenDetails": {
+            "input": {"tokenCount": 90},
+            "cache_read": {"tokenCount": 80},
+            "cache_write": {"tokenCount": 3},
+            "output": {"tokenCount": 40},
+        },
+        "modelMetrics": {
+            "model-b": copilot_model(70, 10, 20, 2),
+            "model-a": copilot_model(100, 30, 60, 8),
+        },
+        "agentMetrics": {
+            "main": {
+                "modelMetrics": {
+                    "model-a": copilot_model(70, 20, 40, 5),
+                    "model-b": copilot_model(50, 8, 15, 2),
+                }
+            },
+            "worker": {
+                "modelMetrics": {
+                    "model-a": copilot_model(30, 10, 20, 3),
+                    "model-b": copilot_model(20, 2, 5, 0),
+                }
+            },
+        },
+    }
+
+
+class CopilotTests(unittest.TestCase):
+    def test_aggregate_models_and_agents_without_double_counting(self):
+        result = copilot_snapshot(copilot_report())
+        self.assertEqual(result, {
+            "model": "model-a, model-b",
+            "from": "2026-12-30T12:00:00+00:00",
+            "through": "unavailable",
+            "input_tokens": 170,
+            "cached_input_tokens": 80,
+            "output_tokens": 40,
+            "reasoning_output_tokens": 10,
+            "total_tokens": 210,
+        })
+
+    def test_missing_optional_counters_and_time_are_explicit(self):
+        report = copilot_report()
+        for metrics in [report["modelMetrics"], *(a["modelMetrics"] for a in report["agentMetrics"].values())]:
+            for model in metrics.values():
+                model["usage"].pop("reasoningTokens")
+                model["usage"].pop("cacheReadTokens")
+        report.pop("sessionStartTime")
+        result = copilot_snapshot(report)
+        self.assertEqual(result["cached_input_tokens"], 80)
+        self.assertEqual(result["reasoning_output_tokens"], None)
+        self.assertEqual(result["from"], "unavailable")
+
+    def test_missing_cache_read_everywhere_is_unavailable(self):
+        report = copilot_report()
+        for metrics in [report["modelMetrics"], *(a["modelMetrics"] for a in report["agentMetrics"].values())]:
+            for model in metrics.values():
+                model["usage"].pop("cacheReadTokens")
+        report["tokenDetails"].pop("cache_read")
+        result = copilot_snapshot(report)
+        self.assertEqual(result["input_tokens"], 170)
+        self.assertEqual(result["cached_input_tokens"], None)
+
+    def test_invalid_or_incomplete_counters_and_ambiguous_totals_rejected(self):
+        mutations = (
+            lambda r: r["modelMetrics"]["model-a"]["usage"].pop("inputTokens"),
+            lambda r: r["modelMetrics"]["model-a"]["usage"].update(outputTokens=-1),
+            lambda r: r["modelMetrics"]["model-a"]["usage"].update(inputTokens=True),
+            lambda r: r["modelMetrics"]["model-a"]["usage"].update(cacheReadTokens=101),
+            lambda r: r["modelMetrics"]["model-a"]["usage"].update(reasoningTokens=31),
+            lambda r: r["agentMetrics"]["worker"]["modelMetrics"]["model-a"]["usage"].update(inputTokens=29),
+            lambda r: r["tokenDetails"]["output"].update(tokenCount=39),
+            lambda r: r["tokenDetails"].update(cache_read=None),
+            lambda r: r.update(sessionStartTime=None),
+        )
+        for mutate in mutations:
+            report = copilot_report()
+            mutate(report)
+            with self.subTest(mutation=mutate), self.assertRaises(ValueError):
+                copilot_snapshot(report)
 
 
 class CsvTests(unittest.TestCase):
@@ -163,3 +256,43 @@ class CsvTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             write_snapshot(self.path, "app", "two", "Bad", "dev", "Codex", dict(total_tokens=-1))
         self.assertEqual(len(self.rows()), 2)
+
+    def test_copilot_import_retries_replace_and_preserve_other_tasks(self):
+        tool = Path(__file__).resolve().parents[1] / "tools" / "usage.py"
+        report_file = self.path.with_name("copilot.json")
+        report_file.write_text(json.dumps(copilot_report()), encoding="utf-8")
+        write_snapshot(self.path, self.path.parent.name, "prior", "Keep", "writer", "Codex",
+                       {"total_tokens": 10})
+        command = [sys.executable, "-B", str(tool), "--csv", str(self.path),
+                   "--task", "copilot", "--description", "Copilot report",
+                   "--role", "dev", "--copilot-usage-file", str(report_file)]
+        for _ in range(2):
+            result = subprocess.run(command, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        imported = {row["task"]: row for row in self.rows()}
+        self.assertEqual(set(imported), {"prior", "copilot"})
+        self.assertEqual(imported["prior"]["total_tokens"], "10")
+        row = imported["copilot"]
+        self.assertEqual(row["source"], "Copilot CLI")
+        self.assertEqual(row["model"], "model-a, model-b")
+        self.assertEqual(row["input_tokens"], "170")
+        self.assertEqual(row["cached_input_tokens"], "80")
+        self.assertEqual(row["output_tokens"], "40")
+        self.assertEqual(row["reasoning_output_tokens"], "10")
+        self.assertEqual(row["total_tokens"], "210")
+        self.assertEqual(row["repository_share_pct"], "95.45")
+        self.assertEqual(row["cache_hit_pct"], "47.06")
+        self.assertEqual(row["through"], "unavailable")
+        report_file.unlink()
+
+    def test_copilot_report_file_rejects_duplicate_json_fields(self):
+        tool = Path(__file__).resolve().parents[1] / "tools" / "usage.py"
+        report_file = self.path.with_name("copilot.json")
+        report_file.write_text('{"modelMetrics": {}, "modelMetrics": {}}', encoding="utf-8")
+        result = subprocess.run([sys.executable, "-B", str(tool), "--csv", str(self.path),
+                                 "--task", "copilot", "--description", "Copilot report",
+                                 "--role", "dev", "--copilot-usage-file", str(report_file)],
+                                text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Duplicate JSON field", result.stderr)
+        self.assertFalse(self.path.exists())

@@ -177,7 +177,29 @@ Expect three rows and **partial coverage**. Dev contributes all 120 measured tok
 
 Each worker sends the manager a snapshot with the role, source, model, UTC interval and available counters. Dev writes the handoffs sequentially. Writer verifies the report against the handoffs. If delegation is unavailable and the manager works alone, the manager records and verifies the task using `--role manager` for both `--init` and `--check`. For a smaller team, repeat `--role` for each participant.
 
-For Codex, replace `--snapshot` with `--start` and optionally `--end` to measure the current thread. For Copilot, pass the client's task-level counters with `--snapshot` and `--source Copilot`. Keep session IDs, logs and prompts private.
+For Codex, replace `--snapshot` with `--start` and optionally `--end` to measure the current thread.
+
+For Copilot CLI, start the task with the final-report option:
+
+```sh
+copilot --usage-output-file /private/local/path/copilot-usage.json
+```
+
+Choose a private path and delete the report after the role snapshot is recorded. The importer rejects symlinks and reports larger than 5 MiB. It reads only this local JSON file; keep raw logs, prompts and session identifiers out of this document and `usage.csv`.
+
+Import the verified final report from the repository root:
+
+```sh
+python3 -B tools/usage.py \
+  --copilot-usage-file /private/local/path/copilot-usage.json \
+  --csv usage.csv --task copilot-usage-fix \
+  --description "Fix Copilot usage capture in task reports" \
+  --role writer
+```
+
+Repeat the import once for each participating role, changing `--role` to `manager`, `dev` or `writer`. The importer automatically records `source` as `Copilot CLI`. It uses top-level `modelMetrics` for session totals and cross-checks those totals against the summed `agentMetrics` main and subagent model partitions, counting each usage once. It maps `usage.inputTokens`, `usage.cacheReadTokens`, `usage.outputTokens` and `usage.reasoningTokens` to `input_tokens`, `cached_input_tokens`, `output_tokens` and `reasoning_output_tokens`; `total_tokens` is input plus output. Cache and reasoning are subsets and are not added a second time. AI credits and premium requests are ignored.
+
+The importer reads `sessionStartTime` into `from` and leaves `through` as `unavailable`; the report has no session end timestamp. `totalApiDurationMs` is API duration, not wall-clock elapsed time, and is not used as a cutoff. Negative, Boolean, reset or incomplete counters, model/agent mismatches, invalid session token details and duplicate JSON fields fail explicitly. Missing optional cache or reasoning counters and missing `sessionStartTime` are recorded as `unavailable` or omitted from the model/agent cross-check as supported by the parser. Retry imports replace only the matching task/role row and preserve other task history.
 
 Only include distinct, attributable intervals. When a thread covers multiple projects, separate the work by time or mark shared work as unallocated. If counters reset or a baseline is missing, use `--snapshot '{}'` to record the role with unavailable counts. The tool excludes missing totals from the denominator.
 

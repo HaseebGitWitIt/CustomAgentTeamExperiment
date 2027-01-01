@@ -1,4 +1,4 @@
-"""Measure local Codex usage or record role snapshots in a repository CSV."""
+"""Measure local Codex usage or import role snapshots into a repository CSV."""
 import argparse
 import csv
 from datetime import datetime, timezone
@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import UUID
 
+MAX_COPILOT_REPORT_BYTES = 5 * 1024 * 1024
 FIELDS = ("input_tokens", "cached_input_tokens", "output_tokens", "total_tokens")
 REASONING = "reasoning_output_tokens"
 UNKNOWN = "unavailable"
@@ -79,6 +80,173 @@ def measure(lines, start, end):
     counts[REASONING] = previous[REASONING] - baseline[REASONING] if reliable_reasoning else None
     return {"from": start.isoformat(), "through": cutoff.isoformat(),
             "model": ", ".join(models) or UNKNOWN, **counts}
+
+
+def _unique_json_object(pairs):
+    """Reject duplicate names instead of silently accepting the last value."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON field: {key}")
+        result[key] = value
+    return result
+
+
+def _counter(value, label):
+    if type(value) is not int or value < 0:
+        raise ValueError(f"Invalid Copilot counter: {label}")
+    return value
+
+
+def _copilot_usage(model_metrics, label):
+    if not isinstance(model_metrics, dict) or not model_metrics:
+        raise ValueError(f"Missing Copilot model metrics: {label}")
+    result = {}
+    for model, detail in model_metrics.items():
+        if not isinstance(model, str) or not model.strip() or not isinstance(detail, dict):
+            raise ValueError(f"Invalid Copilot model entry: {label}")
+        usage = detail.get("usage")
+        if not isinstance(usage, dict):
+            raise ValueError(f"Missing Copilot usage counters: {label}.{model}")
+        counts = {}
+        for field in ("inputTokens", "outputTokens"):
+            if field not in usage:
+                raise ValueError(f"Incomplete Copilot counters: {label}.{model}.{field}")
+            counts[field] = _counter(usage[field], f"{label}.{model}.{field}")
+        for field in ("cacheReadTokens", "reasoningTokens"):
+            counts[field] = (_counter(usage[field], f"{label}.{model}.{field}")
+                             if field in usage else None)
+        if counts["cacheReadTokens"] is not None and counts["cacheReadTokens"] > counts["inputTokens"]:
+            raise ValueError(f"Copilot cache reads exceed input: {label}.{model}")
+        if counts["reasoningTokens"] is not None and counts["reasoningTokens"] > counts["outputTokens"]:
+            raise ValueError(f"Copilot reasoning exceeds output: {label}.{model}")
+        result[model] = counts
+    return result
+
+
+def _sum_model_counts(per_model, field, optional=False):
+    values = [counts[field] for counts in per_model.values()]
+    if optional and any(value is None for value in values):
+        return None
+    if any(value is None for value in values):
+        return None
+    return sum(values)
+
+
+def _check_copilot_token_details(token_details, totals):
+    """Cross-check the report's session token breakdown against model totals."""
+    if not isinstance(token_details, dict):
+        raise ValueError("Missing Copilot session token details.")
+    for field in ("input", "output"):
+        detail = token_details.get(field)
+        if not isinstance(detail, dict) or "tokenCount" not in detail:
+            raise ValueError(f"Missing Copilot token detail: {field}")
+        _counter(detail["tokenCount"], f"tokenDetails.{field}.tokenCount")
+    cache_detail = token_details.get("cache_read")
+    if "cache_read" in token_details:
+        if not isinstance(cache_detail, dict) or "tokenCount" not in cache_detail:
+            raise ValueError("Invalid Copilot cache-read token detail.")
+        _counter(cache_detail["tokenCount"], "tokenDetails.cache_read.tokenCount")
+    cache_write = token_details.get("cache_write")
+    if "cache_write" in token_details:
+        if not isinstance(cache_write, dict) or "tokenCount" not in cache_write:
+            raise ValueError("Invalid Copilot cache-write token detail.")
+        _counter(cache_write["tokenCount"], "tokenDetails.cache_write.tokenCount")
+
+    cache_read = (cache_detail["tokenCount"] if cache_detail is not None else
+                  totals["cached_input_tokens"])
+    if (totals["cached_input_tokens"] is not None and cache_read is not None
+            and cache_read != totals["cached_input_tokens"]):
+        raise ValueError("Ambiguous Copilot cache-read totals.")
+    if (cache_read is not None
+            and totals["input_tokens"] != token_details["input"]["tokenCount"] + cache_read):
+        raise ValueError("Ambiguous or incomplete Copilot input totals.")
+    if totals["output_tokens"] != token_details["output"]["tokenCount"]:
+        raise ValueError("Ambiguous or incomplete Copilot output totals.")
+    return cache_read
+
+
+def copilot_snapshot(report):
+    """Validate a Copilot CLI final report and map its non-overlapping totals.
+
+    The top-level modelMetrics are the session totals. agentMetrics are checked
+    as a partition of those totals and are not added a second time.
+    """
+    if not isinstance(report, dict):
+        raise ValueError("Copilot usage report must be a JSON object.")
+    models = _copilot_usage(report.get("modelMetrics"), "modelMetrics")
+    agents = report.get("agentMetrics")
+    if not isinstance(agents, dict) or "main" not in agents:
+        raise ValueError("Missing Copilot main-agent metrics.")
+    agent_models = {}
+    for agent, detail in agents.items():
+        if not isinstance(agent, str) or not agent.strip() or not isinstance(detail, dict):
+            raise ValueError("Invalid Copilot agent entry.")
+        agent_models[agent] = _copilot_usage(detail.get("modelMetrics"), f"agentMetrics.{agent}")
+
+    model_names = set(models)
+    if any(set(by_model) - model_names for by_model in agent_models.values()):
+        raise ValueError("Copilot agent metrics contain an unreported model.")
+
+    fields = ("inputTokens", "outputTokens", "cacheReadTokens", "reasoningTokens")
+    for field in fields:
+        aggregate = _sum_model_counts(models, field, optional=field in ("cacheReadTokens", "reasoningTokens"))
+        for model in model_names:
+            agent_values = [by_model.get(model, {}).get(field) for by_model in agent_models.values()]
+            if field in ("cacheReadTokens", "reasoningTokens") and (
+                    aggregate is None or any(value is None for value in agent_values)):
+                if aggregate is not None or any(value is not None for value in agent_values):
+                    raise ValueError(f"Incomplete Copilot agent counter: {field}")
+                continue
+            if any(value is None for value in agent_values) or sum(agent_values) != models[model][field]:
+                raise ValueError(f"Ambiguous Copilot model/agent totals: {model}.{field}")
+
+    counts = {
+        "input_tokens": _sum_model_counts(models, "inputTokens"),
+        "cached_input_tokens": _sum_model_counts(models, "cacheReadTokens", optional=True),
+        "output_tokens": _sum_model_counts(models, "outputTokens"),
+        REASONING: _sum_model_counts(models, "reasoningTokens", optional=True),
+    }
+    if counts["cached_input_tokens"] is not None and counts["cached_input_tokens"] > counts["input_tokens"]:
+        raise ValueError("Copilot cache reads exceed total input.")
+    if counts[REASONING] is not None and counts[REASONING] > counts["output_tokens"]:
+        raise ValueError("Copilot reasoning exceeds total output.")
+    cache_read = _check_copilot_token_details(report.get("tokenDetails"), counts)
+    if counts["cached_input_tokens"] is None:
+        counts["cached_input_tokens"] = cache_read
+
+    start = report.get("sessionStartTime")
+    if "sessionStartTime" in report:
+        try:
+            start = timestamp(start).isoformat()
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError("Invalid Copilot sessionStartTime.") from None
+    else:
+        start = UNKNOWN
+    # The report exposes sessionStartTime but no session end timestamp. API
+    # duration is not wall-clock elapsed time and is not used as a cutoff.
+    return {
+        "model": ", ".join(sorted(models)),
+        "from": start,
+        "through": UNKNOWN,
+        "input_tokens": counts["input_tokens"],
+        "cached_input_tokens": counts["cached_input_tokens"],
+        "output_tokens": counts["output_tokens"],
+        REASONING: counts[REASONING],
+        "total_tokens": counts["input_tokens"] + counts["output_tokens"],
+    }
+
+
+def load_copilot_report(path):
+    """Read one bounded, local Copilot CLI final JSON report."""
+    path = Path(path)
+    if path.is_symlink():
+        raise ValueError("Refusing a symbolic link for the Copilot report.")
+    if path.stat().st_size > MAX_COPILOT_REPORT_BYTES:
+        raise ValueError("Copilot usage report is too large.")
+    with path.open(encoding="utf-8") as file:
+        report = json.load(file, object_pairs_hook=_unique_json_object)
+    return copilot_snapshot(report)
 
 
 def percentage(part, total):
@@ -192,6 +360,8 @@ def main():
     origin = parser.add_mutually_exclusive_group(required=True)
     origin.add_argument("--start", type=timestamp)
     origin.add_argument("--snapshot", type=json.loads, help="Measured JSON object supplied by a role")
+    origin.add_argument("--copilot-usage-file", type=Path,
+                        help="Import a local Copilot CLI --usage-output-file JSON report")
     origin.add_argument("--init", action="store_true", help="Add pending rows for missing roles")
     origin.add_argument("--check", action="store_true", help="Verify all expected roles have reported")
     parser.add_argument("--end", type=timestamp, default=datetime.now(timezone.utc))
@@ -223,7 +393,7 @@ def main():
         return
     if args.csv and len(args.role or []) != 1:
         parser.error("Supply exactly one --role with a measurement.")
-    if args.start is None and not isinstance(args.snapshot, dict):
+    if args.snapshot is not None and not isinstance(args.snapshot, dict):
         parser.error("Supply --csv and a JSON object with --snapshot.")
     try:
         result = args.snapshot
@@ -237,12 +407,17 @@ def main():
                 parser.error("Usage unavailable. Expected one local Codex session.")
             with matches[0].open(encoding="utf-8") as file:
                 result = measure(file, args.start, args.end)
+        elif args.copilot_usage_file:
+            result = load_copilot_report(args.copilot_usage_file)
         if args.csv:
-            write_snapshot(args.csv, repository, args.task, args.description, args.role[0], args.source, result)
+            source = "Copilot CLI" if args.copilot_usage_file and args.source == "Codex" else args.source
+            write_snapshot(args.csv, repository, args.task, args.description, args.role[0], source, result)
         else:
             print(json.dumps(result))
     except (OSError, KeyError, TypeError, AttributeError, ValueError, csv.Error) as exc:
         if args.csv:
+            if args.copilot_usage_file and isinstance(exc, ValueError):
+                parser.error(f"Copilot usage report rejected: {exc}")
             parser.error(f"CSV update failed. Check measurement, snapshot and file ({type(exc).__name__}).")
         parser.error("Usage unavailable. Check session, interval, baseline and counter continuity.")
 

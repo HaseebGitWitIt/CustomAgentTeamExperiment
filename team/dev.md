@@ -20,6 +20,17 @@ For a new dev measurement use `--start` in place of `--snapshot`. Check each rol
 
 Use `--snapshot '{}'` with the actual source for unavailable measurements. When assigned as recorder, run `python3 -B tools/usage.py --check --csv "$checkout/usage.csv" --task "$task" --description "$description"` with the manager's expected role flags after all updates. Resolve missing and pending rows with manager before final handoff, commit or publication. Share the task total and unavailable roles with manager and writer.
 
+### Copilot CLI measurements
+
+When the assigned work runs in Copilot CLI, start the session with a private local report path, for example `copilot --usage-output-file "$HOME/.local/state/copilot-usage/dev.json"`. The CLI writes its final JSON when the session ends, including for `-p` and `--silent` runs. Keep the report local and outside tracked files. Import the completed report from the control root, replacing the example task values with the manager's exact values:
+
+```sh
+python3 -B tools/usage.py --copilot-usage-file "$HOME/.local/state/copilot-usage/dev.json" \
+  --csv "$checkout/usage.csv" --task "$task" --description "$description" --role dev
+```
+
+The importer records source `Copilot CLI`. It uses `modelMetrics` for session totals and validates them against the sum of `agentMetrics` (`main` and each subagent) rather than adding both totals. It reads `usage.inputTokens`, `outputTokens`, `cacheReadTokens` and `reasoningTokens`; cache reads stay within input, reasoning stays within output, and AI credits/premium-request counts are not token totals. The report's session token breakdown is checked against those values. `sessionStartTime` supplies `from`; the observed report has no end timestamp, so `through` remains unavailable rather than being inferred from API duration. Missing optional cache-read or reasoning fields are accepted only when consistently omitted and the report's session breakdown still validates. Reject invalid or inconsistent reports and tell the manager; do not make estimates.
+
 ## Local commits for assigned application changes
 
 Apply this procedure only to the application checkout assigned for implementation. Never automatically stage or commit the control repository, including registry changes and team configuration. Leave control edits unstaged and preserve any pre-existing index entries. Skip standalone planning, documentation, reporting and read-only tasks.

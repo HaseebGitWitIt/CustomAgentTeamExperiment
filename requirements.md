@@ -83,3 +83,13 @@ The user encountered a missing usage.csv. Every writable team task needs a repor
 1. Start the report at the first authorized write for ordinary work, standalone docs, fixes and Jira work including follow-ups. Test creation in a fresh directory, retries preserving measurements and history, and distinct tasks.
 2. Require a task-specific completion check before handoff, commit or publication. Test missing files, missing or pending roles and explicit unavailable snapshots. Keep measured totals accurate and report gaps.
 3. Check both clients' shared instructions, including manager fallback when delegation is unavailable. Demonstrate the workflow offline and verify this task in the control usage.csv.
+
+## Capture Copilot CLI usage
+
+The existing Codex measurement works, but Copilot role rows are being recorded with every metric unavailable. Add support for the Copilot CLI's documented `--usage-output-file <file>` final JSON report, which includes token statistics by model and agent, including subagents. Preserve existing snapshot and Codex behavior. Do not infer or estimate counters.
+
+1. Provide a local import path from the Copilot usage JSON to the existing task/role CSV snapshot. Aggregate the session's model/agent metrics without double counting, map input, cache-read, output and reasoning tokens to the existing CSV fields, retain the observed model(s) and a UTC measurement interval when available, and keep AI credits/premium requests out of token totals. Treat cache and reasoning counts as subsets, not additional tokens.
+2. Validate the supported report structure and counters. Reject malformed, negative, reset/ambiguous or incomplete totals explicitly rather than writing plausible-looking measurements. Keep unavailable metrics explicit only when the source genuinely omits them. Preserve replacement-on-retry and all other task rows.
+3. Add offline fixture tests covering a Copilot report with main and subagent usage, multiple models, cache/reasoning subsets, missing or invalid values, and retry behavior. Verify aggregation against the fixture and retain Codex tests.
+4. Update manager/dev/writer handoffs and doc.md with the exact way to produce and import Copilot usage output, prerequisites, task scope, source fields and limitations. Keep usage files and session identifiers local; do not include raw logs or prompts in the CSV or docs.
+5. Record and check the manager/dev/writer rows for this task using actual snapshots when available. Run the task-specific `--check`, verify measured totals and percentages, and report any roles or counters that remain unavailable.
