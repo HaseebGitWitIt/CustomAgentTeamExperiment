@@ -22,14 +22,15 @@ Use `--snapshot '{}'` with the actual source for unavailable measurements. When 
 
 ### Copilot CLI measurements
 
-When the assigned work runs in Copilot CLI, start the session with a private local report path, for example `copilot --usage-output-file "$HOME/.local/state/copilot-usage/dev.json"`. The CLI writes its final JSON when the session ends, including for `-p` and `--silent` runs. Keep the report local and outside tracked files. Import the completed report from the control root, replacing the example task values with the manager's exact values:
+When the assigned work runs in Copilot CLI, start the session with a private local report path, for example `copilot --usage-output-file "$HOME/.local/state/copilot-usage/task.json"`. The CLI writes its final JSON when the session ends, including for `-p` and `--silent` runs. Keep the report local and outside tracked files. Choose the exact key in `agentMetrics` for this role: use the custom subagent's name when the manager report includes this work, or `main` when this role ran in its own Copilot session. Import only that agent slice from the control root, replacing the example values with the manager's exact values:
 
 ```sh
-python3 -B tools/usage.py --copilot-usage-file "$HOME/.local/state/copilot-usage/dev.json" \
-  --csv "$checkout/usage.csv" --task "$task" --description "$description" --role dev
+python3 -B tools/usage.py --copilot-usage-file "$HOME/.local/state/copilot-usage/task.json" \
+  --copilot-agent "$agent" --csv "$checkout/usage.csv" \
+  --task "$task" --description "$description" --role dev
 ```
 
-The importer records source `Copilot CLI`. It uses `modelMetrics` for session totals and validates them against the sum of `agentMetrics` (`main` and each subagent) rather than adding both totals. It reads `usage.inputTokens`, `outputTokens`, `cacheReadTokens` and `reasoningTokens`; cache reads stay within input, reasoning stays within output, and AI credits/premium-request counts are not token totals. The report's session token breakdown is checked against those values. `sessionStartTime` supplies `from`; the observed report has no end timestamp, so `through` remains unavailable rather than being inferred from API duration. Missing optional cache-read or reasoning fields are accepted only when consistently omitted and the report's session breakdown still validates. Reject invalid or inconsistent reports and tell the manager; do not make estimates.
+The importer records source `Copilot CLI agent=<name>`. It validates whole-session `modelMetrics` against the sum of all `agentMetrics` (including `main` and subagents), but writes only the selected agent's per-model slice. This avoids counting the same parent session total once for manager and again for dev/writer. Never import the same agent slice under multiple roles; if a role has no distinct report slice, record it as unavailable. It reads `usage.inputTokens`, `outputTokens`, `cacheReadTokens` and `reasoningTokens`; cache reads stay within input, reasoning stays within output, and AI credits/premium-request counts are not token totals. The session token breakdown is checked against the whole-session model totals. `sessionStartTime` supplies `from`; the observed report has no end timestamp, so `through` remains unavailable rather than being inferred from API duration. Missing optional cache-read or reasoning fields are accepted only when consistently omitted; a selected agent's omitted metric remains unavailable. Reject invalid or inconsistent reports and tell the manager; do not make estimates.
 
 ## Local commits for assigned application changes
 

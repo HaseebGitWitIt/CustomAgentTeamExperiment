@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from usage import copilot_snapshot, measure, timestamp, write_snapshot
+from usage import copilot_snapshot, load_copilot_report, measure, timestamp, write_snapshot
 
 
 def at(second):
@@ -110,18 +110,27 @@ def copilot_report():
 
 
 class CopilotTests(unittest.TestCase):
-    def test_aggregate_models_and_agents_without_double_counting(self):
-        result = copilot_snapshot(copilot_report())
-        self.assertEqual(result, {
+    def test_agent_slices_partition_session_without_double_counting(self):
+        main = copilot_snapshot(copilot_report(), "main")
+        worker = copilot_snapshot(copilot_report(), "worker")
+        self.assertEqual(main, {
             "model": "model-a, model-b",
             "from": "2026-12-30T12:00:00+00:00",
             "through": "unavailable",
-            "input_tokens": 170,
-            "cached_input_tokens": 80,
-            "output_tokens": 40,
-            "reasoning_output_tokens": 10,
-            "total_tokens": 210,
+            "input_tokens": 120,
+            "cached_input_tokens": 55,
+            "output_tokens": 28,
+            "reasoning_output_tokens": 7,
+            "total_tokens": 148,
         })
+        self.assertEqual(worker["input_tokens"], 50)
+        self.assertEqual(worker["cached_input_tokens"], 25)
+        self.assertEqual(worker["output_tokens"], 12)
+        self.assertEqual(worker["reasoning_output_tokens"], 3)
+        self.assertEqual(worker["total_tokens"], 62)
+        self.assertEqual(main["total_tokens"] + worker["total_tokens"], 210)
+        with self.assertRaisesRegex(ValueError, "agent not found"):
+            copilot_snapshot(copilot_report(), "unknown")
 
     def test_missing_optional_counters_and_time_are_explicit(self):
         report = copilot_report()
@@ -130,8 +139,8 @@ class CopilotTests(unittest.TestCase):
                 model["usage"].pop("reasoningTokens")
                 model["usage"].pop("cacheReadTokens")
         report.pop("sessionStartTime")
-        result = copilot_snapshot(report)
-        self.assertEqual(result["cached_input_tokens"], 80)
+        result = copilot_snapshot(report, "main")
+        self.assertIsNone(result["cached_input_tokens"])
         self.assertEqual(result["reasoning_output_tokens"], None)
         self.assertEqual(result["from"], "unavailable")
 
@@ -141,9 +150,9 @@ class CopilotTests(unittest.TestCase):
             for model in metrics.values():
                 model["usage"].pop("cacheReadTokens")
         report["tokenDetails"].pop("cache_read")
-        result = copilot_snapshot(report)
-        self.assertEqual(result["input_tokens"], 170)
-        self.assertEqual(result["cached_input_tokens"], None)
+        result = copilot_snapshot(report, "main")
+        self.assertEqual(result["input_tokens"], 120)
+        self.assertIsNone(result["cached_input_tokens"])
 
     def test_invalid_or_incomplete_counters_and_ambiguous_totals_rejected(self):
         mutations = (
@@ -161,7 +170,7 @@ class CopilotTests(unittest.TestCase):
             report = copilot_report()
             mutate(report)
             with self.subTest(mutation=mutate), self.assertRaises(ValueError):
-                copilot_snapshot(report)
+                copilot_snapshot(report, "main")
 
 
 class CsvTests(unittest.TestCase):
@@ -263,27 +272,54 @@ class CsvTests(unittest.TestCase):
         report_file.write_text(json.dumps(copilot_report()), encoding="utf-8")
         write_snapshot(self.path, self.path.parent.name, "prior", "Keep", "writer", "Codex",
                        {"total_tokens": 10})
-        command = [sys.executable, "-B", str(tool), "--csv", str(self.path),
-                   "--task", "copilot", "--description", "Copilot report",
-                   "--role", "dev", "--copilot-usage-file", str(report_file)]
-        for _ in range(2):
+        commands = [
+            [sys.executable, "-B", str(tool), "--csv", str(self.path),
+             "--task", "copilot", "--description", "Copilot report",
+             "--role", "manager", "--copilot-usage-file", str(report_file),
+             "--copilot-agent", "main"],
+            [sys.executable, "-B", str(tool), "--csv", str(self.path),
+             "--task", "copilot", "--description", "Copilot report",
+             "--role", "dev", "--copilot-usage-file", str(report_file),
+             "--copilot-agent", "worker"],
+        ]
+        for command in commands + [commands[1]]:
             result = subprocess.run(command, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
         imported = {row["task"]: row for row in self.rows()}
         self.assertEqual(set(imported), {"prior", "copilot"})
         self.assertEqual(imported["prior"]["total_tokens"], "10")
-        row = imported["copilot"]
-        self.assertEqual(row["source"], "Copilot CLI")
-        self.assertEqual(row["model"], "model-a, model-b")
-        self.assertEqual(row["input_tokens"], "170")
-        self.assertEqual(row["cached_input_tokens"], "80")
-        self.assertEqual(row["output_tokens"], "40")
-        self.assertEqual(row["reasoning_output_tokens"], "10")
-        self.assertEqual(row["total_tokens"], "210")
-        self.assertEqual(row["repository_share_pct"], "95.45")
-        self.assertEqual(row["cache_hit_pct"], "47.06")
-        self.assertEqual(row["through"], "unavailable")
+        rows = [row for row in self.rows() if row["task"] == "copilot"]
+        by_role = {row["role"]: row for row in rows}
+        self.assertEqual(by_role["manager"]["source"], "Copilot CLI agent=main")
+        self.assertEqual(by_role["dev"]["source"], "Copilot CLI agent=worker")
+        self.assertEqual(by_role["manager"]["total_tokens"], "148")
+        self.assertEqual(by_role["dev"]["total_tokens"], "62")
+        self.assertEqual(sum(int(row["total_tokens"]) for row in rows), 210)
+        self.assertEqual(by_role["manager"]["cache_hit_pct"], "45.83")
+        self.assertEqual(by_role["dev"]["cache_hit_pct"], "50.00")
+        self.assertEqual(by_role["manager"]["through"], "unavailable")
         report_file.unlink()
+
+    def test_copilot_import_requires_exact_agent(self):
+        report_file = self.path.with_name("copilot.json")
+        report_file.write_text(json.dumps(copilot_report()), encoding="utf-8")
+        self.run_report("--copilot-usage-file", str(report_file), "--role", "manager",
+                        error="Supply --copilot-agent")
+        self.run_report("--copilot-usage-file", str(report_file), "--copilot-agent", "missing",
+                        "--role", "manager", error="agent not found")
+        self.assertFalse(self.path.exists())
+
+    def test_copilot_report_file_guards_symlinks_and_size(self):
+        report_file = self.path.with_name("copilot.json")
+        report_file.write_text(json.dumps(copilot_report()), encoding="utf-8")
+        link = self.path.with_name("copilot-link.json")
+        link.symlink_to(report_file)
+        with self.assertRaisesRegex(ValueError, "symbolic link"):
+            load_copilot_report(link, "main")
+        oversized = self.path.with_name("oversized.json")
+        oversized.write_bytes(b" " * (5 * 1024 * 1024 + 1))
+        with self.assertRaisesRegex(ValueError, "too large"):
+            load_copilot_report(oversized, "main")
 
     def test_copilot_report_file_rejects_duplicate_json_fields(self):
         tool = Path(__file__).resolve().parents[1] / "tools" / "usage.py"
@@ -291,7 +327,8 @@ class CsvTests(unittest.TestCase):
         report_file.write_text('{"modelMetrics": {}, "modelMetrics": {}}', encoding="utf-8")
         result = subprocess.run([sys.executable, "-B", str(tool), "--csv", str(self.path),
                                  "--task", "copilot", "--description", "Copilot report",
-                                 "--role", "dev", "--copilot-usage-file", str(report_file)],
+                                 "--role", "dev", "--copilot-usage-file", str(report_file),
+                                 "--copilot-agent", "main"],
                                 text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Duplicate JSON field", result.stderr)

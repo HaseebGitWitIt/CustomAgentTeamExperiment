@@ -24,14 +24,16 @@ The default expects manager, dev and writer. For partial teams repeat `--role` f
 
 For Codex run `python3 -B tools/usage.py --start 2026-12-28T21:30:00Z` from the control root, substituting the actual start. The command uses the local current thread. Use `--end` with an inclusive timestamp to reproduce an earlier cutoff. In Copilot use task-specific usage reported by the client.
 
-For Copilot CLI work, ask each role to start the CLI session with `--usage-output-file <private-local-file>` (the option also works with `-p` and `--silent`) and retain that final JSON locally. After the run ends, record its role from the control root using the existing CSV/task arguments:
+For Copilot CLI work, start the relevant CLI session with `--usage-output-file <private-local-file>` (the option also works with `-p` and `--silent`) and retain that final JSON locally. Local CLI help defines `modelMetrics` as session totals and `agentMetrics` as `main` plus each named subagent's accumulated runs. These are overlapping views, so the role workflow must use exact, disjoint agent slices: use `main` for manager's own work in a shared session, the actual `agentMetrics` name for a worker's subagent work, or `main` for a worker's independent CLI session. Import each agent slice at most once; if the report cannot distinguish a role, mark that role unavailable rather than reusing the whole-session totals.
+
+After the run ends, record a role from the control root using its selected agent name and the existing CSV/task arguments:
 
 ```sh
-python3 -B tools/usage.py --copilot-usage-file "$usage_file" --csv "$checkout/usage.csv" \
-  --task "$task" --description "$description" --role dev
+python3 -B tools/usage.py --copilot-usage-file "$usage_file" --copilot-agent "$agent" \
+  --csv "$checkout/usage.csv" --task "$task" --description "$description" --role dev
 ```
 
-Use the corresponding `manager` or `writer` role for those snapshots. Do not copy the JSON, logs, prompts or session identifiers into tracked files or handoffs. The importer takes session totals from Copilot's top-level `modelMetrics` and cross-checks the summed per-agent `modelMetrics` in `agentMetrics` (`main` plus subagents); it does not add the two views together. It maps `usage.inputTokens`, `outputTokens`, `cacheReadTokens` and `reasoningTokens`, verifies `tokenDetails`, and excludes AI credits and premium-request counts. Cache reads and reasoning are subsets of input and output. The observed `sessionStartTime` is stored as `from`; the report has no end timestamp, so `through` is unavailable. Invalid, reset-looking, incomplete or inconsistent counts must be rejected, never estimated. Preserve a Copilot report only locally until successful import, then clean it up under local retention policy.
+Use the corresponding `manager` or `writer` role and exact agent key for their rows. The importer validates whole-session `modelMetrics` against the agent partition, then writes only the selected agent's per-model metrics. It records source `Copilot CLI agent=<name>` so the selected slice is visible in the CSV. It maps `usage.inputTokens`, `outputTokens`, `cacheReadTokens` and `reasoningTokens`, verifies session `tokenDetails`, and excludes AI credits and premium-request counts. Cache reads and reasoning are subsets of input and output. The observed `sessionStartTime` is stored as `from`; the report has no end timestamp, so `through` is unavailable. Invalid, reset-looking, incomplete or inconsistent counts must be rejected, never estimated. Do not import the same agent slice under different roles. Do not copy the JSON, logs, prompts or session identifiers into tracked files or handoffs. Preserve a Copilot report only locally until successful imports, then clean it up under local retention policy.
 
 Send dev the manager and writer snapshots for sequential updates. Include role, source, observed model, interval and available counts. Assign shared coordination to one scope only. Send writer the measurements for verification. If recording directly, run the following for each role with its JSON snapshot and client name. Use `{}` when counters are unavailable.
 
